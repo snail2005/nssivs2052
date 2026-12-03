@@ -1,0 +1,3907 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>校園環境衛生管理系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --font-sans: 'Noto Sans TC', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    body {
+      font-family: var(--font-sans);
+      background-color: #f4f7f5;
+      color: #1e293b;
+      overflow-x: hidden;
+    }
+    .glass-header {
+      background: linear-gradient(135deg, #0f766e 0%, #0d9488 55%, #0284c7 100%);
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #f1f5f9;
+      border-radius: 9999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    @keyframes popIn {
+      0% { opacity: 0; transform: scale(0.92) translateY(10px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    .animate-pop-in {
+      animation: popIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .map-spot {
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      cursor: pointer;
+    }
+    .map-spot:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 10px rgba(15, 23, 42, 0.12);
+    }
+    .map-spot-selected {
+      outline: 3px solid #0f766e;
+      box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.28);
+      z-index: 10;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <div id="app" class="flex-1 flex flex-col"></div>
+
+  <!-- 任務完成大型對話框容器 -->
+  <div id="task-complete-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4"></div>
+
+  <!-- 照片檢視燈箱 -->
+  <div id="photo-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/75 backdrop-blur-sm p-4"></div>
+
+  <script>
+    /**
+     * 校園環境衛生管理系統 - 核心狀態與模擬引擎
+     */
+
+    const STORAGE_KEY = 'CAMPUS_SANITATION_SYSTEM_V2';
+
+    // 題目指定之完整 39 個班級
+    const ALL_39_CLASSES = [
+      '一電甲', '一電乙', '一建築', '一室設', '一模丙', '一機乙', '一機甲', '一製圖', '一營造', '一電修',
+      '一機加', '一機丙', '一綜甲', '二綜甲', '二綜乙', '三綜甲', '三綜乙', '三營造', '三建築', '三室設',
+      '三機加', '三電修', '二電甲', '二電乙', '二建築', '二室設', '二模丙', '二機乙', '二機甲', '二製圖',
+      '二營造', '二電修', '二機加', '二機丙', '三電甲', '三電乙', '三製圖', '三機甲', '三機乙'
+    ];
+
+    // 內掃檢查項目（10項）
+    const DEFAULT_INNER_ITEMS = [
+      '垃圾桶區域(分類/垃圾量)',
+      '掃具儲物櫃擺放/定位',
+      '講桌及黑板溝槽擦拭',
+      '團膳區域餐桶(盤)歸還/清潔',
+      '課桌椅排放',
+      '教室走廊清掃',
+      '教室走廊洗手台清洗',
+      '地板清掃',
+      '窗台及門窗玻璃清潔',
+      '教室前方花圃'
+    ];
+
+    // 外掃檢查項目（12項）
+    const DEFAULT_OUTER_ITEMS = [
+      '地面落葉',
+      '垃圾清理/清潔',
+      '公共掃具區域整理/定位',
+      '花圃雜草/垃圾',
+      '廁所垃圾桶滿溢',
+      '廁所便斗/便池清洗',
+      '洗手台清洗',
+      '感測器/平台擦拭',
+      '鏡面髒污',
+      '樓梯台面積塵/垃圾',
+      '廁所外走廊',
+      '樓梯地面清掃'
+    ];
+
+    // 平面圖區域定義：自動判別 'inner'（內掃區域）或 'outer'（外掃區域）
+    const CAMPUS_MAP_ZONES = [
+      // 左側區域
+      { id: 'left-basketball', areaTitle: '籃球場 / 排球場', className: '一模丙', sweepType: 'outer', label: '一模丙' },
+      { id: 'left-storage', areaTitle: '總務處儲物場', className: null, sweepType: 'outer', label: '總務處儲物場' },
+      { id: 'left-comp-1c', areaTitle: '綜合職能學習區', className: '一綜甲', sweepType: 'inner', label: '一綜甲' },
+      { id: 'left-comp-2c', areaTitle: '綜合職能學習區', className: '二綜甲', sweepType: 'inner', label: '二綜甲' },
+      { id: 'left-comp-2d', areaTitle: '綜合職能學習區', className: '二綜乙', sweepType: 'inner', label: '二綜乙' },
+      { id: 'left-comp-3c', areaTitle: '綜合職能學習區', className: '三綜甲', sweepType: 'inner', label: '三綜甲' },
+      { id: 'left-comp-3d', areaTitle: '綜合職能學習區', className: '三綜乙', sweepType: 'inner', label: '三綜乙' },
+      { id: 'left-tennis', areaTitle: '網球場', className: '一機丙', sweepType: 'outer', label: '一機丙' },
+      { id: 'left-parking', areaTitle: '自行車、機車、汽機車停車場', className: '一機甲', sweepType: 'outer', label: '一機甲' },
+      { id: 'left-clay', areaTitle: '泥工廠', className: '三建築', sweepType: 'inner', label: '三建築' },
+
+      // 上方外操場與橫排
+      { id: 'top-field-1', areaTitle: '外操場（含紅磚道）', className: '一機加', sweepType: 'outer', label: '一機加' },
+      { id: 'top-field-2', areaTitle: '外操場（含紅磚道）', className: '二模丙', sweepType: 'outer', label: '二模丙' },
+      { id: 'top-row-1b', areaTitle: '一年級籃球場', className: '一電乙', sweepType: 'outer', label: '一電乙' },
+      { id: 'top-row-pe', areaTitle: '體育組（3F儲藏室/2F重訓室/1F體育組/B1桌球室）', className: '一機丙', sweepType: 'inner', label: '一機丙' },
+      { id: 'top-row-lib', areaTitle: '圖書館、物理實驗室、川堂、語言教室', className: '一機乙', sweepType: 'inner', label: '一機乙' },
+      { id: 'top-row-draft', areaTitle: '製圖科辦公室、輔導處、化學實驗室、男廁、女廁', className: '二製圖', sweepType: 'inner', label: '二製圖' },
+      { id: 'top-row-2a', areaTitle: '二年級籃球場', className: '二電甲', sweepType: 'outer', label: '二電甲' },
+
+      // 至美樓（3F/2F/1F + 廁所掃區）
+      { id: 'zm-3f-room', areaTitle: '至美樓 3F 教室', className: '一室設', sweepType: 'inner', label: '3F 一室設' },
+      { id: 'zm-2f-room', areaTitle: '至美樓 2F 教室', className: '一機加', sweepType: 'inner', label: '2F 一機加' },
+      { id: 'zm-1f-room', areaTitle: '至美樓 1F 教室', className: '一機丙', sweepType: 'inner', label: '1F 一機丙' },
+      { id: 'zm-3f-arch', areaTitle: '至美樓 3F 教室', className: '一建築', sweepType: 'inner', label: '3F 一建築' },
+      { id: 'zm-2f-mb', areaTitle: '至美樓 2F 教室', className: '一機乙', sweepType: 'inner', label: '2F 一機乙' },
+      { id: 'zm-1f-mc', areaTitle: '至美樓 1F 教室', className: '一模丙', sweepType: 'inner', label: '1F 一模丙' },
+      { id: 'zm-3f-1eb', areaTitle: '至美樓 3F 教室', className: '一電乙', sweepType: 'inner', label: '3F 一電乙' },
+      { id: 'zm-2f-ma', areaTitle: '至美樓 2F 教室', className: '一機甲', sweepType: 'inner', label: '2F 一機甲' },
+      { id: 'zm-1f-er', areaTitle: '至美樓 1F 教室', className: '一電修', sweepType: 'inner', label: '1F 一電修' },
+      { id: 'zm-3f-1ea', areaTitle: '至美樓 3F 教室', className: '一電甲', sweepType: 'inner', label: '3F 一電甲' },
+      { id: 'zm-2f-dr', areaTitle: '至美樓 2F 教室', className: '一製圖', sweepType: 'inner', label: '2F 一製圖' },
+      { id: 'zm-1f-cn', areaTitle: '至美樓 1F 教室', className: '一營造', sweepType: 'inner', label: '1F 一營造' },
+      { id: 'zm-wc-m1', areaTitle: '至美樓 男廁掃區', className: '一室設', sweepType: 'outer', label: '男廁 一室設' },
+      { id: 'zm-wc-m2', areaTitle: '至美樓 男廁掃區', className: '一製圖', sweepType: 'outer', label: '男廁 一製圖' },
+      { id: 'zm-wc-m3', areaTitle: '至美樓 男廁掃區', className: '一營造', sweepType: 'outer', label: '男廁 一營造' },
+      { id: 'zm-wc-f1', areaTitle: '至美樓 女廁掃區', className: '一室設', sweepType: 'outer', label: '女廁 一室設' },
+      { id: 'zm-wc-f2', areaTitle: '至美樓 女廁掃區', className: '一製圖', sweepType: 'outer', label: '女廁 一製圖' },
+      { id: 'zm-wc-f3', areaTitle: '至美樓 女廁掃區', className: '一營造', sweepType: 'outer', label: '女廁 一營造' },
+
+      // 中央內操場
+      { id: 'inner-field-1', areaTitle: '內操場（西側）', className: '一電修', sweepType: 'outer', label: '一電修' },
+      { id: 'inner-field-2', areaTitle: '內操場（東側）', className: '三電修', sweepType: 'outer', label: '三電修' },
+
+      // 至善樓（1F/2F/3F + 廁所掃區）
+      { id: 'zs-1f-2mc', areaTitle: '至善樓 1F 教室', className: '二機丙', sweepType: 'inner', label: '1F 二機丙' },
+      { id: 'zs-2f-2ma', areaTitle: '至善樓 2F 教室', className: '二機加', sweepType: 'inner', label: '2F 二機加' },
+      { id: 'zs-3f-2id', areaTitle: '至善樓 3F 教室', className: '二室設', sweepType: 'inner', label: '3F 二室設' },
+      { id: 'zs-1f-2mc2', areaTitle: '至善樓 1F 教室', className: '二模丙', sweepType: 'inner', label: '1F 二模丙' },
+      { id: 'zs-2f-2mb', areaTitle: '至善樓 2F 教室', className: '二機乙', sweepType: 'inner', label: '2F 二機乙' },
+      { id: 'zs-3f-2ar', areaTitle: '至善樓 3F 教室', className: '二建築', sweepType: 'inner', label: '3F 二建築' },
+      { id: 'zs-1f-2er', areaTitle: '至善樓 1F 教室', className: '二電修', sweepType: 'inner', label: '1F 二電修' },
+      { id: 'zs-2f-2ma2', areaTitle: '至善樓 2F 教室', className: '二機甲', sweepType: 'inner', label: '2F 二機甲' },
+      { id: 'zs-3f-2eb', areaTitle: '至善樓 3F 教室', className: '二電乙', sweepType: 'inner', label: '3F 二電乙' },
+      { id: 'zs-1f-2dr', areaTitle: '至善樓 1F 教室', className: '二製圖', sweepType: 'inner', label: '1F 二製圖' },
+      { id: 'zs-2f-2cn', areaTitle: '至善樓 2F 教室', className: '二營造', sweepType: 'inner', label: '2F 二營造' },
+      { id: 'zs-3f-2ea', areaTitle: '至善樓 3F 教室', className: '二電甲', sweepType: 'inner', label: '3F 二電甲' },
+      { id: 'zs-wc-m1', areaTitle: '至善樓 男廁掃區', className: '二營造', sweepType: 'outer', label: '男廁 二營造' },
+      { id: 'zs-wc-m2', areaTitle: '至善樓 男廁掃區', className: '二建築', sweepType: 'outer', label: '男廁 二建築' },
+      { id: 'zs-wc-m3', areaTitle: '至善樓 男廁掃區', className: '二室設', sweepType: 'outer', label: '男廁 二室設' },
+      { id: 'zs-wc-f1', areaTitle: '至善樓 女廁掃區', className: '二營造', sweepType: 'outer', label: '女廁 二營造' },
+      { id: 'zs-wc-f2', areaTitle: '至善樓 女廁掃區', className: '二建築', sweepType: 'outer', label: '女廁 二建築' },
+      { id: 'zs-wc-f3', areaTitle: '至善樓 女廁掃區', className: '二室設', sweepType: 'outer', label: '女廁 二室設' },
+
+      // 力行樓班級橫排與處室
+      { id: 'lh-3id', areaTitle: '力行樓 教室區', className: '三室設', sweepType: 'inner', label: '三室設' },
+      { id: 'lh-3ar', areaTitle: '力行樓 教室區', className: '三建築', sweepType: 'inner', label: '三建築' },
+      { id: 'lh-3cn', areaTitle: '力行樓 教室區', className: '三營造', sweepType: 'inner', label: '三營造' },
+      { id: 'lh-3ma', areaTitle: '力行樓 教室區', className: '三機加', sweepType: 'inner', label: '三機加' },
+      { id: 'lh-3er', areaTitle: '力行樓 教室區', className: '三電修', sweepType: 'inner', label: '三電修' },
+      { id: 'lh-3mc', areaTitle: '力行樓 教室區', className: '三模丙', sweepType: 'inner', label: '三模丙' },
+      { id: 'lh-3mc2', areaTitle: '力行樓 教室區', className: '三機丙', sweepType: 'inner', label: '三機丙' },
+      { id: 'lh-3ma2', areaTitle: '力行樓 教室區', className: '三機甲', sweepType: 'inner', label: '三機甲' },
+      { id: 'lh-3dr', areaTitle: '力行樓 教室區', className: '三製圖', sweepType: 'inner', label: '三製圖' },
+      { id: 'lh-3eb', areaTitle: '力行樓 教室區', className: '三電乙', sweepType: 'inner', label: '三電乙' },
+      { id: 'lh-3ea', areaTitle: '力行樓 教室區', className: '三電甲', sweepType: 'inner', label: '三電甲' },
+      { id: 'lh-off-1', areaTitle: '力行樓 進修部辦公室', className: '三機甲', sweepType: 'inner', label: '進修部辦公室 · 三機甲' },
+      { id: 'lh-off-2', areaTitle: '力行樓 會議室', className: '三機甲', sweepType: 'inner', label: '會議室 · 三機甲' },
+      { id: 'lh-off-3', areaTitle: '力行樓 校史館', className: '三機甲', sweepType: 'inner', label: '校史館 · 三機甲' },
+      { id: 'lh-off-4', areaTitle: '力行樓 校長室', className: '三機甲', sweepType: 'inner', label: '校長室 · 三機甲' },
+      { id: 'lh-off-5', areaTitle: '力行樓 專任教室', className: '三機甲', sweepType: 'inner', label: '專任教室 · 三機甲' },
+      { id: 'lh-off-6', areaTitle: '力行樓 教務處', className: '二建築', sweepType: 'inner', label: '教務處 · 二建築' },
+      { id: 'lh-off-7', areaTitle: '力行樓 資源教室', className: '二建築', sweepType: 'inner', label: '資源教室 · 二建築' },
+      { id: 'lh-off-8', areaTitle: '力行樓 媒體中心', className: '二建築', sweepType: 'inner', label: '媒體中心 · 二建築' },
+      { id: 'lh-off-9', areaTitle: '力行樓 總務處', className: '一製圖', sweepType: 'inner', label: '總務處 · 一製圖' },
+      { id: 'lh-off-10', areaTitle: '力行樓 主計室', className: '一製圖', sweepType: 'inner', label: '主計室 · 一製圖' },
+      { id: 'lh-off-11', areaTitle: '力行樓 人事室', className: '一建築', sweepType: 'inner', label: '人事室 · 一建築' },
+      { id: 'lh-off-12', areaTitle: '力行樓 校安中心', className: '一建築', sweepType: 'inner', label: '校安中心 · 一建築' },
+      { id: 'lh-off-13', areaTitle: '力行樓 川堂', className: '三機乙', sweepType: 'inner', label: '川堂 · 三機乙' },
+      { id: 'lh-off-14', areaTitle: '力行樓 日夜間部導師室', className: '三機乙', sweepType: 'inner', label: '日夜間部導師室 · 三機乙' },
+      { id: 'lh-off-15', areaTitle: '力行樓 學務處', className: '三機乙', sweepType: 'inner', label: '學務處 · 三機乙' },
+      { id: 'lh-off-16', areaTitle: '力行樓 健康中心', className: '二營造', sweepType: 'inner', label: '健康中心 · 二營造' },
+
+      // 最底列：建築大樓、學生活動中心、車道/大門、花園/映月池、電機大樓、中山路
+      { id: 'bot-arch-bldg', areaTitle: '建築大樓（建築群實習工場/室設科教室）', className: '三營造', sweepType: 'inner', label: '建築大樓 · 三營造' },
+      { id: 'bot-act-center', areaTitle: '學生活動中心', className: '一電甲', sweepType: 'inner', label: '學生活動中心 · 一電甲' },
+      { id: 'bot-lane', areaTitle: '車道', className: '三室設', sweepType: 'outer', label: '車道 · 三室設' },
+      { id: 'bot-garden', areaTitle: '花園 / 映月池（映曦亭）', className: '一機加', sweepType: 'outer', label: '花園/映月池 · 一機加' },
+      { id: 'bot-ee-bldg', areaTitle: '電機大樓', className: '二電乙', sweepType: 'inner', label: '電機大樓 · 二電乙' },
+      { id: 'bot-road-1', areaTitle: '中山路', className: '一建築', sweepType: 'outer', label: '中山路 · 一建築' },
+      { id: 'bot-road-2', areaTitle: '中山路', className: '二建築', sweepType: 'outer', label: '中山路 · 二建築' },
+
+      // 右側區域：機械大樓集合場、音樂/模具/廣場/實習處/美術、綜合大樓/合作社
+      { id: 'right-mech-2mb', areaTitle: '機械科集合場（機械大樓）', className: '二機乙', sweepType: 'outer', label: '二機乙' },
+      { id: 'right-mech-2ma', areaTitle: '機械大樓', className: '二機甲', sweepType: 'inner', label: '二機甲' },
+      { id: 'right-square', areaTitle: '音樂教室、模具中心、廣場、實習處、美術教室', className: '二機加', sweepType: 'outer', label: '廣場 · 二機加' },
+      { id: 'right-side-2mc', areaTitle: '右側通道', className: '二機丙', sweepType: 'outer', label: '二機丙' },
+      { id: 'right-coop', areaTitle: '綜合大樓 合作社', className: '三電乙', sweepType: 'inner', label: '合作社 · 三電乙' },
+      { id: 'right-comp-bldg', areaTitle: '綜合大樓（B1/1F/2F/3F/4F）', className: '二電修', sweepType: 'inner', label: '綜合大樓 · 二電修' },
+      { id: 'right-side-3ea', areaTitle: '右側通道', className: '三電甲', sweepType: 'outer', label: '三電甲' }
+    ];
+
+    // 平面圖區域自訂班級名稱覆寫對應（zoneId -> className）
+    let mapZoneClassOverrides = {};
+
+    const TIME_SLOTS = [
+      { id: 'morning', label: '早上 (8:00-10:00)', short: '早上', range: '8:00-10:00', hhmm: '0830' },
+      { id: 'noon', label: '中午 (12:00-13:00)', short: '中午', range: '12:00-13:00', hhmm: '1230' },
+      { id: 'afternoon', label: '下午 (15:00-17:00)', short: '下午', range: '15:00-17:00', hhmm: '1530' }
+    ];
+
+    // 班級顏色區隔調色盤
+    const CLASS_ROW_PALETTE = [
+      'bg-teal-50/90 border-l-4 border-l-teal-500',
+      'bg-sky-50/90 border-l-4 border-l-sky-500',
+      'bg-amber-50/90 border-l-4 border-l-amber-500',
+      'bg-indigo-50/90 border-l-4 border-l-indigo-500',
+      'bg-rose-50/90 border-l-4 border-l-rose-500',
+      'bg-emerald-50/90 border-l-4 border-l-emerald-500'
+    ];
+
+    function formatDateYMD(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+      const d = String(dateObj.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseYMD(ymdStr) {
+      const [y, m, d] = ymdStr.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1);
+    }
+
+    function addDaysYMD(ymdStr, deltaDays) {
+      const dt = parseYMD(ymdStr);
+      dt.setDate(dt.getDate() + deltaDays);
+      return formatDateYMD(dt);
+    }
+
+    function getWeekdayChinese(ymdStr) {
+      const names = ['日', '一', '二', '三', '四', '五', '六'];
+      return '週' + names[parseYMD(ymdStr).getDay()];
+    }
+
+    function getClassInfo(className) {
+      const isComprehensive = className.includes('綜');
+      let grade = '一年級';
+      if (className.startsWith('一')) grade = '一年級';
+      else if (className.startsWith('二')) grade = '二年級';
+      else if (className.startsWith('三')) grade = '三年級';
+      const group = isComprehensive ? '綜能科' : grade;
+      return { className, grade, group, isComprehensive };
+    }
+
+    function detectCurrentSlotByHour(hour = new Date().getHours()) {
+      if (hour < 11) return 'morning';
+      if (hour < 14) return 'noon';
+      return 'afternoon';
+    }
+
+    function getMondayOfWeek(ymdStr) {
+      const dt = parseYMD(ymdStr);
+      const day = dt.getDay();
+      const diffToMon = day === 0 ? -6 : 1 - day;
+      dt.setDate(dt.getDate() + diffToMon);
+      return formatDateYMD(dt);
+    }
+
+    function calculateWeekNumber(targetYmd, semesterStartYmd) {
+      const startMonday = getMondayOfWeek(semesterStartYmd);
+      const targetMonday = getMondayOfWeek(targetYmd);
+      const diffMs = parseYMD(targetMonday) - parseYMD(startMonday);
+      const diffWeeks = Math.floor(diffMs / (7 * 24 * 3600 * 1000));
+      return Math.max(1, diffWeeks + 1);
+    }
+
+    function getWeekDays(weekNumber, semesterStartYmd) {
+      const firstMonday = getMondayOfWeek(semesterStartYmd);
+      const weekMonday = addDaysYMD(firstMonday, (Math.max(1, weekNumber) - 1) * 7);
+      return [0, 1, 2, 3, 4].map((offset) => addDaysYMD(weekMonday, offset));
+    }
+
+    function createMockPhotoDataUrl(className, areaLabel, dateStr, inspectorName) {
+      const safeText = `${className} · ${areaLabel}`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#0f766e"/>
+            <stop offset="100%" stop-color="#0369a1"/>
+          </linearGradient>
+        </defs>
+        <rect width="640" height="400" fill="url(#bg)"/>
+        <rect x="28" y="28" width="584" height="344" rx="18" fill="rgba(15,23,42,0.35)" stroke="rgba(255,255,255,0.35)" stroke-width="2"/>
+        <text x="56" y="92" fill="#99f6e4" font-size="22" font-family="sans-serif" font-weight="bold">校園環境衛生稽核佐證影像</text>
+        <text x="56" y="165" fill="#ffffff" font-size="44" font-family="sans-serif" font-weight="bold">${escapeXml(safeText)}</text>
+        <text x="56" y="225" fill="#e2e8f0" font-size="24" font-family="sans-serif">稽核日期：${escapeXml(dateStr)}</text>
+        <text x="56" y="265" fill="#e2e8f0" font-size="24" font-family="sans-serif">衛糾人員：${escapeXml(inspectorName)}</text>
+        <text x="56" y="325" fill="#fde68a" font-size="20" font-family="sans-serif">已依規則命名並歸檔至指定雲端硬碟位址</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function escapeXml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function createInitialState() {
+      const today = formatDateYMD(new Date());
+      const monday = getMondayOfWeek(today);
+      const semesterStartDate = addDaysYMD(monday, -14);
+
+      const defaultInspectors = [
+        {
+          id: 'insp-1',
+          name: '林承宇',
+          pin: '1111',
+          assignedClasses: ALL_39_CLASSES.slice(0, 8),
+          serviceHours: 4.5
+        },
+        {
+          id: 'insp-2',
+          name: '陳怡婷',
+          pin: '2222',
+          assignedClasses: ALL_39_CLASSES.slice(8, 16),
+          serviceHours: 3.0
+        },
+        {
+          id: 'insp-3',
+          name: '張宥鈞',
+          pin: '3333',
+          assignedClasses: ALL_39_CLASSES.slice(16, 24),
+          serviceHours: 5.0
+        },
+        {
+          id: 'insp-4',
+          name: '黃品瑄',
+          pin: '4444',
+          assignedClasses: ALL_39_CLASSES.slice(24, 32),
+          serviceHours: 2.5
+        },
+        {
+          id: 'insp-5',
+          name: '吳柏翰',
+          pin: '5555',
+          assignedClasses: ALL_39_CLASSES.slice(32, 39),
+          serviceHours: 4.0
+        }
+      ];
+
+      const classAccounts = {};
+      ALL_39_CLASSES.forEach((cls) => {
+        classAccounts[cls] = {
+          password: '0000',
+          hasChangedDefaultPassword: false,
+          lastUpdatedAt: null
+        };
+      });
+
+      const records = [];
+      const weekDates = getWeekDays(calculateWeekNumber(today, semesterStartDate), semesterStartDate);
+      const pastOrCurrentWeekDates = weekDates.filter((d) => d <= today);
+      const defaultDriveUrl = 'https://drive.google.com/drive/folders/1CampusSanitationFolderDemo';
+
+      const sampleNotes = [
+        '垃圾分類確實，走廊整潔',
+        '窗台微塵已提醒加強擦拭',
+        '掃具定位整齊，表現優良',
+        '洗手台水漬偏多，扣1分提醒',
+        '外掃落葉已清理完畢'
+      ];
+
+      pastOrCurrentWeekDates.forEach((dateStr, dIdx) => {
+        const slotsToSeed = dateStr === today ? ['morning'] : ['morning', 'noon', 'afternoon'];
+        slotsToSeed.forEach((slotId, sIdx) => {
+          defaultInspectors.slice(0, 3).forEach((insp, iIdx) => {
+            const targetClasses =
+              dateStr === today && slotId === 'morning' && insp.id === 'insp-1'
+                ? insp.assignedClasses.slice(0, 3)
+                : insp.assignedClasses;
+
+            targetClasses.forEach((clsName, cIdx) => {
+              const seedVal = (dIdx * 7 + sIdx * 3 + iIdx * 5 + cIdx) % 5;
+              const innerAdj = seedVal === 0 ? 1 : seedVal === 1 ? -1 : 0;
+              const outerAdj = seedVal === 2 ? -1 : seedVal === 3 ? 1 : 0;
+              const base = 80;
+              const innerScore = base + innerAdj;
+              const outerScore = base + outerAdj;
+              const slotObj = TIME_SLOTS.find((t) => t.id === slotId);
+              const ymdCompact = dateStr.replace(/-/g, '');
+              const matchedZone = CAMPUS_MAP_ZONES.find((z) => z.className === clsName);
+              const detectedSweepType = matchedZone ? matchedZone.sweepType : outerAdj < innerAdj ? 'outer' : 'inner';
+              const areaTag = detectedSweepType === 'outer' ? '外掃區域' : '內掃區域';
+              const mapLocationText = matchedZone ? `${matchedZone.areaTitle}（${matchedZone.label}）` : `${clsName} 責任區`;
+
+              records.push({
+                id: `rec-${dateStr}-${slotId}-${clsName}-${insp.id}-${cIdx}`,
+                date: dateStr,
+                slot: slotId,
+                className: clsName,
+                inspectorId: insp.id,
+                inspectorName: insp.name,
+                baseScore: base,
+                innerScore,
+                outerScore,
+                avgScore: Number(((innerScore + outerScore) / 2).toFixed(1)),
+                detectedSweepType,
+                detectedAreaLabel: areaTag,
+                mapLocation: mapLocationText,
+                innerAdjustments: innerAdj ? { [DEFAULT_INNER_ITEMS[0]]: innerAdj } : {},
+                outerAdjustments: outerAdj ? { [DEFAULT_OUTER_ITEMS[0]]: outerAdj } : {},
+                note: sampleNotes[(dIdx + cIdx) % sampleNotes.length],
+                photo: {
+                  fileName: `${ymdCompact}-${slotObj.hhmm}-${clsName}-${areaTag}-${insp.name}.jpg`,
+                  areaLabel: areaTag,
+                  driveAddress: defaultDriveUrl,
+                  uploadedAt: `${dateStr} ${slotObj.range.split('-')[0]}`,
+                  archivedToDrive: true,
+                  previewDataUrl: createMockPhotoDataUrl(clsName, areaTag, dateStr, insp.name)
+                },
+                updatedAt: `${dateStr} ${slotObj.range.split('-')[0]}`
+              });
+            });
+          });
+        });
+      });
+
+      return {
+        viewMode: 'cover', // 'cover' | 'app'（預設顯示獨立封面）
+        activeTheme: 'inspector', // 'inspector' | 'class_query' | 'sanitation_office'
+        currentDate: today,
+        currentSlot: detectCurrentSlotByHour(),
+        semesterStartDate,
+        mapZoneFeedbackLogs: [],
+        scoringConfig: {
+          baseScore: 80,
+          stepPoints: 1,
+          innerItems: [...DEFAULT_INNER_ITEMS],
+          outerItems: [...DEFAULT_OUTER_ITEMS]
+        },
+        inspectors: defaultInspectors,
+        classAccounts,
+        records,
+        completedSlotSessions: [],
+        cloudConfig: {
+          autoSyncEnabled: true,
+          syncIntervalSec: 5,
+          lastSyncTime: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+          syncCount: 1,
+          gasWebAppUrl: 'https://script.google.com/macros/s/AKfycbx_CampusSanitationSyncDemo/exec',
+          driveFolderUrl: defaultDriveUrl,
+          driveFolderName: '校園環境衛生佐證照片',
+          lastDriveArchiveLog: '尚無最新歸檔紀錄'
+        },
+        inspectorSession: {
+          loggedInInspectorId: null,
+          loginError: ''
+        },
+        classQuerySession: {
+          selectedGrade: '全部',
+          selectedClass: ALL_39_CLASSES[0],
+          authenticatedClass: null,
+          mustChangePassword: false,
+          loginError: '',
+          selectedWeek: calculateWeekNumber(today, semesterStartDate)
+        },
+        officeState: {
+          activeTab: 'daily_merged',
+          mergedWeek: calculateWeekNumber(today, semesterStartDate),
+          mergedDate: today,
+          mergedGradeFilter: '全部',
+          rankWeek: calculateWeekNumber(today, semesterStartDate),
+          unscoredDate: today,
+          unscoredSlot: 'all',
+          historyDate: today,
+          historyClassFilter: '全部',
+          editingRecordId: null,
+          newInspectorName: '',
+          newInspectorRole: '衛糾隊員',
+          newInspectorPin: '',
+          newInspectorClasses: [],
+          editingInspectorId: null,
+          editPinValue: '',
+          newInnerItem: '',
+          newOuterItem: '',
+          accountGradeFilter: '全部',
+          toastMessage: '',
+          newInspectorSearch: '',
+          newInspectorAreaExpanded: false,
+          expandedInspectorAreas: {},
+          inspectorAreaSearch: {}
+        }
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          const initial = createInitialState();
+          saveState(initial, false);
+          return initial;
+        }
+        const parsed = JSON.parse(raw);
+        const fallback = createInitialState();
+        return {
+          ...fallback,
+          ...parsed,
+          scoringConfig: { ...fallback.scoringConfig, ...(parsed.scoringConfig || {}) },
+          cloudConfig: { ...fallback.cloudConfig, ...(parsed.cloudConfig || {}) },
+          inspectorSession: { ...fallback.inspectorSession, ...(parsed.inspectorSession || {}) },
+          classQuerySession: { ...fallback.classQuerySession, ...(parsed.classQuerySession || {}) },
+          officeState: { ...fallback.officeState, ...(parsed.officeState || {}) }
+        };
+      } catch (err) {
+        console.error('載入儲存資料失敗，使用預設資料：', err);
+        return createInitialState();
+      }
+    }
+
+    function saveState(nextState, markCloudDirty = true) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+        if (markCloudDirty) {
+          nextState.cloudConfig.pendingSync = true;
+        }
+      } catch (err) {
+        console.error('寫入 localStorage 失敗：', err);
+      }
+    }
+
+    let state = loadState();
+
+    // 單一班級評分草稿（含平面圖選取區域與自動判別之內/外掃）
+    let activeClassDraft = {
+      className: null,
+      selectedZoneId: null,
+      detectedSweepType: 'inner', // 'inner' | 'outer'
+      detectedAreaLabel: '內掃區域',
+      mapLocationText: '',
+      innerAdj: {},
+      outerAdj: {},
+      activeTab: 'inner',
+      note: '',
+      photoDataUrl: null,
+      photoArea: '內掃區域'
+    };
+
+    function applyZoneDetectionToDraft(zoneObj, fallbackClassName) {
+      if (!zoneObj) {
+        activeClassDraft.selectedZoneId = null;
+        activeClassDraft.detectedSweepType = 'inner';
+        activeClassDraft.detectedAreaLabel = '內掃區域';
+        activeClassDraft.mapLocationText = fallbackClassName ? `${fallbackClassName} 責任區` : '未指定平面圖位置';
+        activeClassDraft.activeTab = 'inner';
+        activeClassDraft.photoArea = '內掃區域';
+        return;
+      }
+      const isOuter = zoneObj.sweepType === 'outer';
+      const customClass = mapZoneClassOverrides[zoneObj.id];
+      const effectiveClass = customClass !== undefined ? customClass : zoneObj.className;
+      activeClassDraft.selectedZoneId = zoneObj.id;
+      activeClassDraft.detectedSweepType = isOuter ? 'outer' : 'inner';
+      activeClassDraft.detectedAreaLabel = isOuter ? '外掃區域' : '內掃區域';
+      activeClassDraft.mapLocationText = `${zoneObj.areaTitle}${effectiveClass ? `（${effectiveClass}）` : `（${zoneObj.label}）`}`;
+      activeClassDraft.activeTab = isOuter ? 'outer' : 'inner';
+      activeClassDraft.photoArea = isOuter ? '外掃區域' : '內掃區域';
+    }
+
+    function getZoneDisplayLabel(zone) {
+      const customClass = mapZoneClassOverrides[zone.id];
+      if (customClass !== undefined) {
+        return customClass || '未設定班級';
+      }
+      return zone.label;
+    }
+
+    function updateMapZoneClassName(zoneId, nextClassName) {
+      const zone = CAMPUS_MAP_ZONES.find((z) => z.id === zoneId);
+      if (!zone) return;
+      const trimmed = String(nextClassName || '').trim();
+      const prevClass =
+        mapZoneClassOverrides[zoneId] !== undefined ? mapZoneClassOverrides[zoneId] : zone.className || '未設定班級';
+      mapZoneClassOverrides[zoneId] = trimmed;
+      try {
+        localStorage.setItem('CAMPUS_MAP_ZONE_OVERRIDES_V1', JSON.stringify(mapZoneClassOverrides));
+      } catch (err) {
+        console.error('儲存平面圖班級設定失敗：', err);
+      }
+
+      const finalClassLabel = trimmed || '未設定班級';
+      const sweepLabel = zone.sweepType === 'outer' ? '外掃區域' : '內掃區域';
+      const updatedAtStr = new Date().toLocaleString('zh-TW', { hour12: false });
+
+      if (!Array.isArray(state.mapZoneFeedbackLogs)) {
+        state.mapZoneFeedbackLogs = [];
+      }
+      state.mapZoneFeedbackLogs.unshift({
+        id: `map-fb-${Date.now()}-${zoneId}`,
+        zoneId: zone.id,
+        areaTitle: zone.areaTitle,
+        sweepType: zone.sweepType,
+        sweepLabel,
+        oldClassName: prevClass || '未設定班級',
+        newClassName: finalClassLabel,
+        updatedAt: updatedAtStr
+      });
+      state.mapZoneFeedbackLogs = state.mapZoneFeedbackLogs.slice(0, 50);
+
+      // 若目前有該班級的評分紀錄，同步更新平面圖位置反饋標示
+      if (Array.isArray(state.records)) {
+        state.records.forEach((rec) => {
+          if (rec.className === trimmed && trimmed) {
+            rec.mapLocation = `${zone.areaTitle}（${finalClassLabel}）`;
+            rec.detectedSweepType = zone.sweepType;
+            rec.detectedAreaLabel = sweepLabel;
+            rec.updatedAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+          }
+        });
+      }
+
+      if (activeClassDraft.selectedZoneId === zoneId) {
+        applyZoneDetectionToDraft(zone, activeClassDraft.className);
+      }
+
+      state.cloudConfig.lastDriveArchiveLog = `平面圖班級反饋（${zone.areaTitle}：${prevClass} → ${finalClassLabel}）已同步至雲端`;
+      saveState(state, true);
+      triggerCloudSyncNow(false);
+      showToast(`已更新「${zone.areaTitle}」班級為「${finalClassLabel}」，並反饋至衛生組ㄉ窩與雲端`);
+      render();
+    }
+
+    try {
+      const savedOverrides = localStorage.getItem('CAMPUS_MAP_ZONE_OVERRIDES_V1');
+      if (savedOverrides) {
+        mapZoneClassOverrides = JSON.parse(savedOverrides) || {};
+      }
+    } catch (err) {
+      mapZoneClassOverrides = {};
+    }
+
+    function resetDraftForClass(className) {
+      const matchedZone = className
+        ? CAMPUS_MAP_ZONES.find((z) => z.className === className)
+        : null;
+      activeClassDraft = {
+        className,
+        selectedZoneId: matchedZone ? matchedZone.id : null,
+        detectedSweepType: matchedZone ? matchedZone.sweepType : 'inner',
+        detectedAreaLabel: matchedZone && matchedZone.sweepType === 'outer' ? '外掃區域' : '內掃區域',
+        mapLocationText: matchedZone
+          ? `${matchedZone.areaTitle}（${matchedZone.label}）`
+          : className
+          ? `${className} 責任區`
+          : '',
+        innerAdj: {},
+        outerAdj: {},
+        activeTab: matchedZone ? matchedZone.sweepType : 'inner',
+        note: '',
+        photoDataUrl: null,
+        photoArea: matchedZone && matchedZone.sweepType === 'outer' ? '外掃區域' : '內掃區域'
+      };
+    }
+
+    function handleMapZoneClick(zoneId) {
+      const zone = CAMPUS_MAP_ZONES.find((z) => z.id === zoneId);
+      if (!zone) return;
+      applyZoneDetectionToDraft(zone, activeClassDraft.className);
+      const typeText = zone.sweepType === 'outer' ? '外掃區域' : '內掃區域';
+      showToast(`平面圖定位：${zone.areaTitle}（${zone.label}）→ 自動判別為「${typeText}」`);
+      render();
+    }
+
+    function showToast(msg) {
+      state.officeState.toastMessage = msg;
+      render();
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        state.officeState.toastMessage = '';
+        render();
+      }, 3200);
+    }
+
+    function enterModuleFromCover(themeKey) {
+      state.viewMode = 'app';
+      state.activeTheme = themeKey;
+      saveState(state);
+      render();
+    }
+
+    function backToCover() {
+      state.viewMode = 'cover';
+      saveState(state);
+      render();
+    }
+
+    function getRemainingClassesForInspector(inspector, dateStr, slotId) {
+      if (!inspector) return [];
+      const scoredSet = new Set(
+        state.records
+          .filter((r) => r.date === dateStr && r.slot === slotId && r.inspectorId === inspector.id)
+          .map((r) => r.className)
+      );
+      return inspector.assignedClasses.filter((cls) => !scoredSet.has(cls));
+    }
+
+    function isInspectorSlotCompleted(inspector, dateStr, slotId) {
+      if (!inspector) return false;
+      if (!inspector.assignedClasses || inspector.assignedClasses.length === 0) return false;
+      return getRemainingClassesForInspector(inspector, dateStr, slotId).length === 0;
+    }
+
+    function computeDraftScores() {
+      const base = Number(state.scoringConfig.baseScore) || 80;
+      const innerSum = Object.values(activeClassDraft.innerAdj).reduce((a, b) => a + Number(b || 0), 0);
+      const outerSum = Object.values(activeClassDraft.outerAdj).reduce((a, b) => a + Number(b || 0), 0);
+      const innerScore = base + innerSum;
+      const outerScore = base + outerSum;
+      const avgScore = Number(((innerScore + outerScore) / 2).toFixed(1));
+      return { base, innerSum, outerSum, innerScore, outerScore, avgScore };
+    }
+
+    function buildPhotoFileName(dateStr, slotId, className, areaLabel, inspectorName) {
+      const ymdCompact = String(dateStr || state.currentDate).replace(/-/g, '');
+      const slotObj = TIME_SLOTS.find((s) => s.id === slotId) || TIME_SLOTS[0];
+      const now = new Date();
+      const hhmm =
+        slotId === detectCurrentSlotByHour(now.getHours())
+          ? `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`
+          : slotObj.hhmm;
+      const cleanArea = areaLabel === '外掃區域' ? '外掃區域' : '內掃區域';
+      return `${ymdCompact}-${hhmm}-${className}-${cleanArea}-${inspectorName}.jpg`;
+    }
+
+    function openTaskCompleteModal(inspector, addedHours, totalHours, dateStr, slotLabel) {
+      const modal = document.getElementById('task-complete-modal');
+      modal.innerHTML = `
+        <div class="animate-pop-in bg-white rounded-3xl max-w-lg w-full p-7 sm:p-8 shadow-2xl border-4 border-emerald-500 text-center relative">
+          <div class="mx-auto w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-4xl font-bold mb-4 shadow-inner">
+            ✓
+          </div>
+          <div class="inline-block px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-semibold mb-2">
+            ${escapeHtml(dateStr)} · ${escapeHtml(slotLabel)}
+          </div>
+          <h2 class="text-4xl sm:text-5xl font-extrabold text-emerald-700 tracking-wide my-2">
+            任務完成
+          </h2>
+          <p class="text-slate-600 text-base mt-2">
+            恭喜 <span class="font-bold text-slate-900">${escapeHtml(inspector.name)}</span> 同學已完成本時段負責的所有班級環境衛生評分！
+          </p>
+
+          <div class="grid grid-cols-2 gap-4 my-6">
+            <div class="rounded-2xl bg-teal-50 border border-teal-200 p-4">
+              <div class="text-xs font-medium text-teal-700">本次增加服務時數</div>
+              <div class="text-3xl font-extrabold text-teal-700 mt-1">+${addedHours.toFixed(1)} <span class="text-sm font-semibold">小時</span></div>
+            </div>
+            <div class="rounded-2xl bg-sky-50 border border-sky-200 p-4">
+              <div class="text-xs font-medium text-sky-700">累計服務時數</div>
+              <div class="text-3xl font-extrabold text-sky-700 mt-1">${Number(totalHours).toFixed(1)} <span class="text-sm font-semibold">小時</span></div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onclick="closeTaskCompleteModal()"
+            class="w-full py-3.5 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-lg shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+          >
+            確認並鎖定本時段評分
+          </button>
+        </div>
+      `;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeTaskCompleteModal() {
+      const modal = document.getElementById('task-complete-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      render();
+    }
+
+    function openPhotoModal(photoObj, recordSummary = '') {
+      const modal = document.getElementById('photo-modal');
+      if (!photoObj) return;
+      const src = photoObj.previewDataUrl || createMockPhotoDataUrl('班級', '佐證', state.currentDate, '衛糾');
+      const driveAddr = photoObj.driveAddress || state.cloudConfig.driveFolderUrl || state.cloudConfig.driveFolderName;
+      modal.innerHTML = `
+        <div class="animate-pop-in bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200">
+          <div class="flex items-start justify-between gap-3 mb-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-800">現場拍照佐證檢視</h3>
+              <p class="text-xs sm:text-sm text-teal-700 font-mono break-all mt-0.5">${escapeHtml(photoObj.fileName || '')}</p>
+              ${recordSummary ? `<p class="text-xs text-slate-500 mt-1">${escapeHtml(recordSummary)}</p>` : ''}
+            </div>
+            <button
+              type="button"
+              onclick="closePhotoModal()"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm cursor-pointer"
+            >
+              關閉 ✕
+            </button>
+          </div>
+          <div class="rounded-2xl overflow-hidden bg-slate-100 border border-slate-200">
+            <img src="${src}" alt="佐證照片" class="w-full max-h-[65vh] object-contain mx-auto" />
+          </div>
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span class="break-all">指定雲端硬碟位址：${escapeHtml(driveAddr)}</span>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium">已依規則命名歸檔</span>
+          </div>
+        </div>
+      `;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closePhotoModal() {
+      const modal = document.getElementById('photo-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // ========================
+    // 獨立封面視圖函式（僅呈現三大主題入口）
+    // ========================
+    function renderCoverView() {
+      return `
+        <div class="min-h-screen flex flex-col justify-between bg-gradient-to-br from-teal-900 via-teal-700 to-sky-800 text-white px-4 py-10 sm:px-8">
+          <div class="max-w-5xl w-full mx-auto my-auto text-center space-y-10">
+            <div class="space-y-3">
+              <div class="inline-block px-4 py-1.5 rounded-full bg-white/15 text-teal-100 text-xs sm:text-sm font-bold tracking-wider">
+                校園環境衛生管理系統
+              </div>
+              <h1 class="text-3xl sm:text-5xl font-extrabold tracking-tight">
+                請選擇進入的主題模組
+              </h1>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
+              <button
+                type="button"
+                onclick="enterModuleFromCover('inspector')"
+                class="group rounded-3xl bg-white/10 hover:bg-white text-white hover:text-slate-900 border border-white/25 p-7 shadow-xl transition-all duration-200 cursor-pointer flex flex-col justify-between gap-6"
+              >
+                <div class="space-y-3">
+                  <div class="w-14 h-14 rounded-2xl bg-teal-400/20 group-hover:bg-teal-100 text-teal-200 group-hover:text-teal-700 flex items-center justify-center text-3xl font-extrabold">
+                    🛡️
+                  </div>
+                  <h2 class="text-2xl font-extrabold">衛糾評分滴家</h2>
+                  <p class="text-sm text-teal-50/85 group-hover:text-slate-600 leading-relaxed">
+                    PIN 碼驗證、平面圖內/外掃自動判別、依序評分與任務完成時數累計。
+                  </p>
+                </div>
+                <div class="text-sm font-extrabold text-teal-200 group-hover:text-teal-700">
+                  進入模組 →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onclick="enterModuleFromCover('class_query')"
+                class="group rounded-3xl bg-white/10 hover:bg-white text-white hover:text-slate-900 border border-white/25 p-7 shadow-xl transition-all duration-200 cursor-pointer flex flex-col justify-between gap-6"
+              >
+                <div class="space-y-3">
+                  <div class="w-14 h-14 rounded-2xl bg-sky-400/20 group-hover:bg-sky-100 text-sky-200 group-hover:text-sky-700 flex items-center justify-center text-3xl font-extrabold">
+                    🏫
+                  </div>
+                  <h2 class="text-2xl font-extrabold">班級查詢</h2>
+                  <p class="text-sm text-teal-50/85 group-hover:text-slate-600 leading-relaxed">
+                    班級登入查詢、當日成績與三時段明細、每週成績與週次查詢。
+                  </p>
+                </div>
+                <div class="text-sm font-extrabold text-sky-200 group-hover:text-sky-700">
+                  進入模組 →
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onclick="enterModuleFromCover('sanitation_office')"
+                class="group rounded-3xl bg-white/10 hover:bg-white text-white hover:text-slate-900 border border-white/25 p-7 shadow-xl transition-all duration-200 cursor-pointer flex flex-col justify-between gap-6"
+              >
+                <div class="space-y-3">
+                  <div class="w-14 h-14 rounded-2xl bg-amber-400/20 group-hover:bg-amber-100 text-amber-200 group-hover:text-amber-800 flex items-center justify-center text-3xl font-extrabold">
+                    📋
+                  </div>
+                  <h2 class="text-2xl font-extrabold">衛生組ㄉ窩</h2>
+                  <p class="text-sm text-teal-50/85 group-hover:text-slate-600 leading-relaxed">
+                    合併報表、同分延續週排名、未評名單、紀錄編修、PIN 管理、標準與雲端設定。
+                  </p>
+                </div>
+                <div class="text-sm font-extrabold text-amber-200 group-hover:text-amber-700">
+                  進入模組 →
+                </div>
+              </button>
+            </div>
+          </div>
+          <div class="text-center text-xs text-teal-100/70">
+            校園環境衛生管理系統
+          </div>
+        </div>
+      `;
+    }
+
+    // ========================
+    // 主畫面渲染函式
+    // ========================
+    function render() {
+      const root = document.getElementById('app');
+
+      // 1. 獨立封面（預設顯示，僅呈現三大主題入口，隱藏日期、時段與每5秒雲端同步等狀態）
+      if (state.viewMode === 'cover') {
+        root.innerHTML = renderCoverView();
+        return;
+      }
+
+      const currentWeekNum = calculateWeekNumber(state.currentDate, state.semesterStartDate);
+      const slotObj = TIME_SLOTS.find((s) => s.id === state.currentSlot) || TIME_SLOTS[0];
+
+      root.innerHTML = `
+        <header class="glass-header text-white shadow-lg">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onclick="backToCover()"
+                  class="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-bold transition cursor-pointer"
+                >
+                  ← 返回封面
+                </button>
+                <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight">校園環境衛生管理系統</h1>
+                <span class="px-2.5 py-0.5 rounded-full bg-white/15 text-teal-100 text-xs font-medium">
+                  全校 39 班 · 第 ${currentWeekNum} 週
+                </span>
+              </div>
+              <p class="text-teal-100/90 text-xs sm:text-sm mt-1">
+                整合衛糾現場評分、班級自主查詢、衛生組報表統計與跨裝置雙向雲端同步
+              </p>
+            </div>
+
+            <!-- 內部模組日期與時段（已隱藏右上角「每○秒雲端同步中」狀態膠囊） -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3 text-xs sm:text-sm">
+              <label class="flex items-center gap-1.5 bg-white/15 hover:bg-white/20 px-3 py-1.5 rounded-xl cursor-pointer transition">
+                <span class="text-teal-100">日期</span>
+                <input
+                  type="date"
+                  value="${escapeHtml(state.currentDate)}"
+                  onchange="state.currentDate = this.value || formatDateYMD(new Date()); saveState(state); render();"
+                  class="bg-transparent text-white font-semibold focus:outline-none cursor-pointer"
+                />
+              </label>
+
+              <select
+                aria-label="評分時段切換"
+                onchange="state.currentSlot = this.value; const insp = state.inspectors.find(i => i.id === state.inspectorSession.loggedInInspectorId); if(insp){ const rem = getRemainingClassesForInspector(insp, state.currentDate, state.currentSlot); resetDraftForClass(rem[0] || null); } saveState(state); render();"
+                class="bg-white/15 hover:bg-white/20 text-white font-semibold px-3 py-1.5 rounded-xl focus:outline-none cursor-pointer"
+              >
+                ${TIME_SLOTS.map(
+                  (s) =>
+                    `<option value="${s.id}" class="text-slate-900" ${state.currentSlot === s.id ? 'selected' : ''}>${s.label}</option>`
+                ).join('')}
+              </select>
+            </div>
+          </div>
+
+          <!-- 三大主題切換列 -->
+          <nav class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5" aria-label="三大主題模組切換">
+            <button
+              type="button"
+              onclick="state.activeTheme = 'inspector'; render();"
+              class="flex items-center justify-between px-4 py-3 rounded-2xl font-bold text-sm transition cursor-pointer ${
+                state.activeTheme === 'inspector'
+                  ? 'bg-white text-teal-900 shadow-md'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }"
+            >
+              <span>🛡️ 衛糾評分滴家</span>
+              <span class="text-xs opacity-80">PIN 驗證 · 平面圖 · 依序評分</span>
+            </button>
+            <button
+              type="button"
+              onclick="state.activeTheme = 'class_query'; render();"
+              class="flex items-center justify-between px-4 py-3 rounded-2xl font-bold text-sm transition cursor-pointer ${
+                state.activeTheme === 'class_query'
+                  ? 'bg-white text-teal-900 shadow-md'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }"
+            >
+              <span>🏫 班級查詢</span>
+              <span class="text-xs opacity-80">當日分數 · 三時段 · 週次查詢</span>
+            </button>
+            <button
+              type="button"
+              onclick="state.activeTheme = 'sanitation_office'; render();"
+              class="flex items-center justify-between px-4 py-3 rounded-2xl font-bold text-sm transition cursor-pointer ${
+                state.activeTheme === 'sanitation_office'
+                  ? 'bg-white text-teal-900 shadow-md'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }"
+            >
+              <span>📋 衛生組ㄉ窩</span>
+              <span class="text-xs opacity-80">報表 · 排名 · 編修 · 雲端設定</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      ${
+        state.officeState.toastMessage
+          ? `<div class="max-w-7xl w-full mx-auto px-4 sm:px-6 pt-3">
+               <div class="rounded-2xl bg-slate-900 text-white px-4 py-3 text-xs sm:text-sm font-semibold shadow-md flex items-center justify-between">
+                 <span>${escapeHtml(state.officeState.toastMessage)}</span>
+                 <button type="button" onclick="state.officeState.toastMessage = ''; render();" class="text-teal-300 hover:text-white font-bold ml-3 cursor-pointer">關閉</button>
+               </div>
+             </div>`
+          : ''
+      }
+
+      <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+        ${
+          state.activeTheme === 'inspector'
+            ? renderInspectorModule()
+            : state.activeTheme === 'class_query'
+            ? renderClassQueryModule()
+            : renderSanitationOfficeModule()
+        }
+      </main>
+      `;
+    }
+
+    // ========================
+    // 模組一：衛糾評分滴家 渲染
+    // ========================
+    function renderInspectorModule() {
+      const session = state.inspectorSession;
+      const loggedInspector = state.inspectors.find((i) => i.id === session.loggedInInspectorId);
+      const slotObj = TIME_SLOTS.find((s) => s.id === state.currentSlot) || TIME_SLOTS[0];
+
+      if (!loggedInspector) {
+        return `
+          <div class="max-w-lg mx-auto bg-white rounded-3xl shadow-sm border border-slate-200 p-6 sm:p-8 animate-pop-in">
+            <div class="text-center mb-6">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-teal-100 text-teal-700 text-2xl font-bold mb-3">🛡️</span>
+              <h2 class="text-2xl font-extrabold text-slate-800">衛糾評分滴家 · 身份驗證</h2>
+              <p class="text-sm text-slate-500 mt-1">
+                評分日期：<strong class="text-slate-700">${escapeHtml(state.currentDate)}</strong>｜時段：<strong class="text-teal-700">${escapeHtml(slotObj.label)}</strong>
+              </p>
+            </div>
+
+            <form onsubmit="handleInspectorLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">選擇衛糾人員</label>
+                <select
+                  name="inspectorSelect"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-medium focus:border-teal-500 focus:bg-white focus:outline-none"
+                >
+                  ${state.inspectors
+                    .map(
+                      (insp) =>
+                        `<option value="${escapeHtml(insp.id)}">${escapeHtml(insp.name)}（負責 ${insp.assignedClasses.length} 班 · 累計 ${Number(insp.serviceHours || 0).toFixed(1)} hr）</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">輸入專屬 PIN 碼</label>
+                <input
+                  type="password"
+                  name="pinInput"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  placeholder="請輸入 PIN 碼"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-mono text-lg tracking-widest focus:border-teal-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              ${
+                session.loginError
+                  ? `<div class="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 text-sm font-medium">${escapeHtml(session.loginError)}</div>`
+                  : ''
+              }
+
+              <button
+                type="submit"
+                class="w-full py-3.5 px-6 rounded-2xl bg-teal-600 hover:bg-teal-700 active:scale-[0.99] text-white font-bold text-base shadow-md shadow-teal-600/20 transition cursor-pointer"
+              >
+                驗證並進入評分
+              </button>
+            </form>
+          </div>
+        `;
+      }
+
+      const remainingClasses = getRemainingClassesForInspector(loggedInspector, state.currentDate, state.currentSlot);
+      const isCompleted = isInspectorSlotCompleted(loggedInspector, state.currentDate, state.currentSlot);
+      const currentTargetClass = remainingClasses[0] || null;
+
+      if (!isCompleted && currentTargetClass && activeClassDraft.className !== currentTargetClass) {
+        resetDraftForClass(currentTargetClass);
+      }
+
+      const { base, innerSum, outerSum, innerScore, outerScore, avgScore } = computeDraftScores();
+      const detectedAreaLabel = activeClassDraft.detectedAreaLabel || '內掃區域';
+      const previewPhotoName = currentTargetClass
+        ? buildPhotoFileName(state.currentDate, state.currentSlot, currentTargetClass, detectedAreaLabel, loggedInspector.name)
+        : '';
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-3 py-1 rounded-full bg-teal-100 text-teal-800 text-xs font-bold">已驗證衛糾</span>
+                  <h2 class="text-xl sm:text-2xl font-extrabold text-slate-800">${escapeHtml(loggedInspector.name)}</h2>
+                  <span class="text-xs sm:text-sm text-slate-500">
+                    日期：<strong>${escapeHtml(state.currentDate)}</strong> · 時段：<strong>${escapeHtml(slotObj.label)}</strong>
+                  </span>
+                </div>
+                <p class="text-xs sm:text-sm text-slate-600 mt-2">
+                  負責班級（共 ${loggedInspector.assignedClasses.length} 班）：
+                  <span class="font-semibold text-slate-800">${escapeHtml(loggedInspector.assignedClasses.join('、') || '尚未指派')}</span>
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="px-4 py-2 rounded-2xl bg-sky-50 border border-sky-200 text-right">
+                  <div class="text-[11px] text-sky-700 font-medium">累計服務時數</div>
+                  <div class="text-lg font-extrabold text-sky-800">${Number(loggedInspector.serviceHours || 0).toFixed(1)} 小時</div>
+                </div>
+                <button
+                  type="button"
+                  onclick="handleInspectorLogout()"
+                  class="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition cursor-pointer"
+                >
+                  登出 / 切換人員
+                </button>
+              </div>
+            </div>
+
+            <div class="mt-5 pt-4 border-t border-slate-100">
+              <div class="flex items-center justify-between text-xs font-semibold text-slate-600 mb-2">
+                <span>本時段評分進度（中斷返回將自動從未評班級接續）</span>
+                <span>
+                  已完成 ${loggedInspector.assignedClasses.length - remainingClasses.length} / ${loggedInspector.assignedClasses.length} 班
+                </span>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${loggedInspector.assignedClasses
+                  .map((cls, idx) => {
+                    const done = !remainingClasses.includes(cls);
+                    const isCurrent = !isCompleted && cls === currentTargetClass;
+                    let badgeStyle = 'bg-slate-100 text-slate-600 border-slate-200';
+                    if (done) badgeStyle = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                    else if (isCurrent) badgeStyle = 'bg-teal-600 text-white border-teal-600 shadow-sm';
+                    return `
+                      <span class="px-3 py-1 rounded-xl border text-xs font-bold ${badgeStyle}">
+                        ${idx + 1}. ${escapeHtml(cls)} ${done ? '✓' : isCurrent ? '（評分中）' : ''}
+                      </span>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </div>
+
+          ${renderCampusMapInteractive(currentTargetClass)}
+
+          ${
+            isCompleted
+              ? `
+                <div class="bg-emerald-50 border-2 border-emerald-300 rounded-3xl p-8 text-center space-y-3">
+                  <div class="text-4xl font-extrabold text-emerald-700">任務完成</div>
+                  <p class="text-slate-700 font-medium">
+                    ${escapeHtml(loggedInspector.name)} 已完成 <strong>${escapeHtml(state.currentDate)} ${escapeHtml(slotObj.label)}</strong> 所有負責班級的評分，評分按鈕已鎖定，不再進行本時段重複評分。
+                  </p>
+                  <p class="text-sm text-emerald-800 font-bold">
+                    目前累計服務時數：${Number(loggedInspector.serviceHours || 0).toFixed(1)} 小時
+                  </p>
+                </div>
+              `
+              : `
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div class="lg:col-span-2 bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-5">
+                    <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                      <div>
+                        <div class="text-xs font-bold uppercase tracking-wider text-teal-600">目前依序評分班級</div>
+                        <h3 class="text-3xl font-extrabold text-slate-900 mt-0.5">${escapeHtml(currentTargetClass)}</h3>
+                        <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                          <span class="px-2.5 py-1 rounded-lg font-extrabold ${
+                            activeClassDraft.detectedSweepType === 'outer'
+                              ? 'bg-amber-100 text-amber-900'
+                              : 'bg-teal-100 text-teal-900'
+                          }">
+                            平面圖自動判別：${escapeHtml(detectedAreaLabel)}
+                          </span>
+                          <span class="text-slate-500">
+                            位置：${escapeHtml(activeClassDraft.mapLocationText || currentTargetClass)}
+                          </span>
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2 sm:gap-3">
+                        <div class="px-3.5 py-2 rounded-2xl bg-teal-50 border border-teal-200 text-center">
+                          <div class="text-[11px] text-teal-700 font-semibold">內掃分數</div>
+                          <div class="text-xl font-extrabold text-teal-800">${innerScore}</div>
+                        </div>
+                        <div class="px-3.5 py-2 rounded-2xl bg-sky-50 border border-sky-200 text-center">
+                          <div class="text-[11px] text-sky-700 font-semibold">外掃分數</div>
+                          <div class="text-xl font-extrabold text-sky-800">${outerScore}</div>
+                        </div>
+                        <div class="px-3.5 py-2 rounded-2xl bg-slate-900 text-white text-center">
+                          <div class="text-[11px] text-slate-300 font-semibold">綜合均分</div>
+                          <div class="text-xl font-extrabold text-teal-300">${avgScore}</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="flex gap-2">
+                      <button
+                        type="button"
+                        onclick="activeClassDraft.activeTab = 'inner'; render();"
+                        class="flex-1 py-2.5 px-4 rounded-2xl font-bold text-sm transition cursor-pointer ${
+                          activeClassDraft.activeTab === 'inner'
+                            ? 'bg-teal-600 text-white shadow-sm'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }"
+                      >
+                        🧹 內掃檢查（基準 ${base} 分 · 調整 ${innerSum >= 0 ? '+' + innerSum : innerSum}）
+                      </button>
+                      <button
+                        type="button"
+                        onclick="activeClassDraft.activeTab = 'outer'; render();"
+                        class="flex-1 py-2.5 px-4 rounded-2xl font-bold text-sm transition cursor-pointer ${
+                          activeClassDraft.activeTab === 'outer'
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }"
+                      >
+                        🍃 外掃檢查（基準 ${base} 分 · 調整 ${outerSum >= 0 ? '+' + outerSum : outerSum}）
+                      </button>
+                    </div>
+
+                    ${
+                      activeClassDraft.activeTab === 'inner'
+                        ? renderChecklistItems('inner', state.scoringConfig.innerItems, activeClassDraft.innerAdj)
+                        : renderChecklistItems('outer', state.scoringConfig.outerItems, activeClassDraft.outerAdj)
+                    }
+                  </div>
+
+                  <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6 flex flex-col justify-between space-y-5">
+                    <div class="space-y-4">
+                      <h4 class="text-lg font-extrabold text-slate-800">📸 拍照佐證與評分備註</h4>
+
+                      <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+                        <div class="text-xs font-bold text-slate-700">自動歸檔命名預覽（反饋後台：${escapeHtml(detectedAreaLabel)}）</div>
+                        <div class="text-xs font-mono text-teal-800 break-all bg-white p-2 rounded-xl border border-slate-200">
+                          ${escapeHtml(previewPhotoName)}
+                        </div>
+                        <div class="text-[11px] text-slate-500 break-all">
+                          指定雲端硬碟位址：${escapeHtml(state.cloudConfig.driveFolderUrl || state.cloudConfig.driveFolderName)}
+                        </div>
+                      </div>
+
+                      <div class="flex flex-wrap gap-2">
+                        <label class="flex-1 text-center py-2.5 px-3 rounded-2xl bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 font-bold text-xs sm:text-sm cursor-pointer transition">
+                          選擇/拍攝照片
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onchange="handlePhotoFileChange(event, '${escapeHtml(loggedInspector.name)}', '${escapeHtml(currentTargetClass)}')"
+                            class="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onclick="useSimulatedCameraPhoto('${escapeHtml(loggedInspector.name)}', '${escapeHtml(currentTargetClass)}')"
+                          class="py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm cursor-pointer transition"
+                        >
+                          產生範例佐證照
+                        </button>
+                      </div>
+
+                      ${
+                        activeClassDraft.photoDataUrl
+                          ? `<div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
+                               <img src="${activeClassDraft.photoDataUrl}" alt="佐證預覽" class="w-full h-44 object-cover" />
+                             </div>`
+                          : `<div class="rounded-2xl border border-dashed border-slate-300 bg-slate-50/60 h-36 flex items-center justify-center text-xs text-slate-400">
+                               尚未附加照片（送出時將自動產生佐證並依規則歸檔）
+                             </div>`
+                      }
+
+                      <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1.5">加減分說明 / 評分備註</label>
+                        <textarea
+                          rows="3"
+                          placeholder="請輸入扣分或加分原因、環境整潔備註..."
+                          oninput="activeClassDraft.note = this.value;"
+                          class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 focus:border-teal-500 focus:bg-white focus:outline-none"
+                        >${escapeHtml(activeClassDraft.note)}</textarea>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onclick="submitCurrentClassScore('${escapeHtml(loggedInspector.id)}')"
+                      class="w-full py-4 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-extrabold text-base shadow-lg shadow-emerald-600/25 transition cursor-pointer"
+                    >
+                      完成「${escapeHtml(currentTargetClass)}」評分並跳下一班 →
+                    </button>
+                  </div>
+                </div>
+              `
+          }
+        </div>
+      `;
+    }
+
+    function renderCampusMapInteractive(currentTargetClass) {
+      const selectedZoneId = activeClassDraft.selectedZoneId;
+      const selectedZone = CAMPUS_MAP_ZONES.find((z) => z.id === selectedZoneId) || null;
+      const isOuterDetected = activeClassDraft.detectedSweepType === 'outer';
+      const spotClass = (zone) => {
+        const isSel = zone.id === selectedZoneId;
+        const effectiveClass = mapZoneClassOverrides[zone.id] !== undefined ? mapZoneClassOverrides[zone.id] : zone.className;
+        const isMatchCurrentClass = currentTargetClass && effectiveClass === currentTargetClass;
+        const baseColor =
+          zone.sweepType === 'outer'
+            ? 'bg-amber-50/95 border-amber-300 text-amber-950'
+            : 'bg-teal-50/95 border-teal-300 text-teal-950';
+        return `map-spot rounded-lg border px-1.5 py-1 text-[10px] sm:text-[11px] font-bold leading-tight text-center ${baseColor} ${
+          isSel ? 'map-spot-selected ring-2 ring-teal-600' : ''
+        } ${isMatchCurrentClass && !isSel ? 'ring-1 ring-emerald-500' : ''}`;
+      };
+
+      const renderSpotBtn = (zoneId, extraClasses = '') => {
+        const z = CAMPUS_MAP_ZONES.find((item) => item.id === zoneId);
+        if (!z) return '';
+        const displayLabel = getZoneDisplayLabel(z);
+        return `
+          <button
+            type="button"
+            onclick="handleMapZoneClick('${z.id}')"
+            title="${escapeHtml(z.areaTitle)} · ${escapeHtml(displayLabel)}"
+            class="${spotClass(z)} ${extraClasses}"
+          >
+            <div>${escapeHtml(displayLabel)}</div>
+          </button>
+        `;
+      };
+
+      return `
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4">
+          <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-100">
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-lg sm:text-xl font-extrabold text-slate-800">🗺️ 校園環境平面圖</h3>
+                <span class="px-3 py-1 rounded-full text-xs font-extrabold ${
+                  isOuterDetected
+                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                    : 'bg-teal-100 text-teal-900 border border-teal-300'
+                }">
+                  目前判別：${escapeHtml(activeClassDraft.detectedAreaLabel)}
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 mt-1">
+                反饋位置：<strong class="text-slate-800">${escapeHtml(activeClassDraft.mapLocationText || '尚未點選')}</strong>
+                · 點選任一區域將自動判別內/外掃並可於下方直接編輯班級名稱。
+              </p>
+            </div>
+            ${
+              selectedZone
+                ? `<div class="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-2xl px-3.5 py-2">
+                     <span class="text-xs font-bold text-slate-600">${escapeHtml(selectedZone.areaTitle)} 班級：</span>
+                     <input
+                       type="text"
+                       list="all-39-classes-datalist"
+                       value="${escapeHtml(
+                         mapZoneClassOverrides[selectedZone.id] !== undefined
+                           ? mapZoneClassOverrides[selectedZone.id]
+                           : selectedZone.className || ''
+                       )}"
+                       placeholder="輸入或選擇班級名稱"
+                       onchange="updateMapZoneClassName('${selectedZone.id}', this.value)"
+                       class="w-32 rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs sm:text-sm font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                     />
+                     <datalist id="all-39-classes-datalist">
+                       ${ALL_39_CLASSES.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('')}
+                     </datalist>
+                   </div>`
+                : `<div class="text-xs text-slate-400 font-medium">點選平面圖區域可編輯班級名稱</div>`
+            }
+          </div>
+
+          <div class="overflow-x-auto custom-scrollbar pb-2">
+            <div class="min-w-[980px] rounded-2xl bg-[#f8faf8] border border-slate-200 p-3 space-y-3">
+              <div class="grid grid-cols-12 gap-2.5 items-stretch">
+                <div class="col-span-2 space-y-2">
+                  <div class="rounded-xl bg-amber-100/70 border border-amber-200 p-2 text-center space-y-1">
+                    <div class="text-[10px] font-bold text-amber-900">籃球場 / 排球場</div>
+                    ${renderSpotBtn('left-basketball', 'w-full')}
+                  </div>
+                  <div class="rounded-xl bg-slate-100 border border-slate-200 p-2 text-center">
+                    <div class="text-[10px] font-bold text-slate-600 mb-1">總務處儲物場</div>
+                    ${renderSpotBtn('left-storage', 'w-full')}
+                  </div>
+                  <div class="rounded-xl bg-emerald-50/80 border border-emerald-200 p-2 space-y-1">
+                    <div class="text-[10px] font-bold text-emerald-900 text-center">綜合職能學習區</div>
+                    <div class="grid grid-cols-3 gap-1">
+                      ${renderSpotBtn('left-comp-1c')}
+                      ${renderSpotBtn('left-comp-2c')}
+                      ${renderSpotBtn('left-comp-2d')}
+                      ${renderSpotBtn('left-comp-3c')}
+                      ${renderSpotBtn('left-comp-3d')}
+                    </div>
+                  </div>
+                  <div class="rounded-xl bg-amber-100/70 border border-amber-200 p-2 text-center">
+                    <div class="text-[10px] font-bold text-amber-900 mb-1">網球場</div>
+                    ${renderSpotBtn('left-tennis', 'w-full')}
+                  </div>
+                  <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-2 text-center">
+                    <div class="text-[10px] font-bold text-emerald-900 mb-1">汽機車停車場</div>
+                    ${renderSpotBtn('left-parking', 'w-full')}
+                  </div>
+                  <div class="rounded-xl bg-orange-100/70 border border-orange-200 p-2 text-center">
+                    <div class="text-[10px] font-bold text-orange-900 mb-1">泥工廠</div>
+                    ${renderSpotBtn('left-clay', 'w-full')}
+                  </div>
+                </div>
+
+                <div class="col-span-8 space-y-2.5">
+                  <div class="rounded-2xl bg-orange-100/80 border border-orange-300 px-4 py-2.5 flex items-center justify-between gap-3">
+                    <span class="text-[10px] font-bold text-orange-900">含紅磚道</span>
+                    <div class="flex items-center gap-3">
+                      ${renderSpotBtn('top-field-1', 'px-3')}
+                      <span class="text-sm font-extrabold text-amber-950 tracking-widest">外 操 場</span>
+                      ${renderSpotBtn('top-field-2', 'px-3')}
+                    </div>
+                    <span class="px-2.5 py-0.5 rounded-full bg-slate-200 text-[10px] font-bold text-slate-700">司令台</span>
+                  </div>
+
+                  <div class="grid grid-cols-5 gap-1.5">
+                    <div class="rounded-xl bg-sky-50 border border-sky-200 p-1.5 text-center">
+                      <div class="text-[10px] font-bold text-sky-900 mb-1">一年級籃球場</div>
+                      ${renderSpotBtn('top-row-1b', 'w-full')}
+                    </div>
+                    <div class="rounded-xl bg-amber-50/80 border border-amber-200 p-1.5 text-center">
+                      <div class="text-[9px] font-bold text-amber-900 mb-1">體育組</div>
+                      ${renderSpotBtn('top-row-pe', 'w-full')}
+                    </div>
+                    <div class="rounded-xl bg-emerald-50/80 border border-emerald-200 p-1.5 text-center">
+                      <div class="text-[9px] font-bold text-emerald-900 mb-1">圖書館/實驗室</div>
+                      ${renderSpotBtn('top-row-lib', 'w-full')}
+                    </div>
+                    <div class="rounded-xl bg-purple-50/80 border border-purple-200 p-1.5 text-center">
+                      <div class="text-[9px] font-bold text-purple-900 mb-1">製圖科/輔導處</div>
+                      ${renderSpotBtn('top-row-draft', 'w-full')}
+                    </div>
+                    <div class="rounded-xl bg-rose-50/70 border border-rose-200 p-1.5 text-center">
+                      <div class="text-[10px] font-bold text-rose-900 mb-1">二年級籃球場</div>
+                      ${renderSpotBtn('top-row-2a', 'w-full')}
+                    </div>
+                  </div>
+
+                  <div class="text-center text-xs font-extrabold text-slate-600">至 真 樓</div>
+
+                  <div class="grid grid-cols-12 gap-2 items-stretch">
+                    <div class="col-span-4 rounded-2xl bg-purple-50/60 border border-purple-200 p-2 space-y-1.5">
+                      <div class="grid grid-cols-3 text-[10px] font-extrabold text-center text-purple-900">
+                        <span>3F</span><span>2F</span><span>1F</span>
+                      </div>
+                      <div class="grid grid-cols-3 gap-1">
+                        ${renderSpotBtn('zm-3f-room')}
+                        ${renderSpotBtn('zm-2f-room')}
+                        ${renderSpotBtn('zm-1f-room')}
+                        ${renderSpotBtn('zm-3f-arch')}
+                        ${renderSpotBtn('zm-2f-mb')}
+                        ${renderSpotBtn('zm-1f-mc')}
+                        ${renderSpotBtn('zm-3f-1eb')}
+                        ${renderSpotBtn('zm-2f-ma')}
+                        ${renderSpotBtn('zm-1f-er')}
+                        ${renderSpotBtn('zm-3f-1ea')}
+                        ${renderSpotBtn('zm-2f-dr')}
+                        ${renderSpotBtn('zm-1f-cn')}
+                      </div>
+                      <div class="border-t border-dashed border-purple-300 pt-1 text-[9px] text-center font-bold text-purple-800">至美樓 廁所掃區</div>
+                      <div class="grid grid-cols-3 gap-1">
+                        ${renderSpotBtn('zm-wc-m1')}
+                        ${renderSpotBtn('zm-wc-m2')}
+                        ${renderSpotBtn('zm-wc-m3')}
+                        ${renderSpotBtn('zm-wc-f1')}
+                        ${renderSpotBtn('zm-wc-f2')}
+                        ${renderSpotBtn('zm-wc-f3')}
+                      </div>
+                    </div>
+
+                    <div class="col-span-4 rounded-2xl bg-sky-100/60 border border-sky-200 p-2 flex flex-col items-center justify-center gap-3">
+                      <div class="text-sm font-extrabold text-sky-900 tracking-widest">內 操 場</div>
+                      <div class="flex flex-col gap-2 w-full px-2">
+                        ${renderSpotBtn('inner-field-1', 'w-full')}
+                        ${renderSpotBtn('inner-field-2', 'w-full')}
+                      </div>
+                    </div>
+
+                    <div class="col-span-4 rounded-2xl bg-rose-50/60 border border-rose-200 p-2 space-y-1.5">
+                      <div class="grid grid-cols-3 text-[10px] font-extrabold text-center text-rose-900">
+                        <span>1F</span><span>2F</span><span>3F</span>
+                      </div>
+                      <div class="grid grid-cols-3 gap-1">
+                        ${renderSpotBtn('zs-1f-2mc')}
+                        ${renderSpotBtn('zs-2f-2ma')}
+                        ${renderSpotBtn('zs-3f-2id')}
+                        ${renderSpotBtn('zs-1f-2mc2')}
+                        ${renderSpotBtn('zs-2f-2mb')}
+                        ${renderSpotBtn('zs-3f-2ar')}
+                        ${renderSpotBtn('zs-1f-2er')}
+                        ${renderSpotBtn('zs-2f-2ma2')}
+                        ${renderSpotBtn('zs-3f-2eb')}
+                        ${renderSpotBtn('zs-1f-2dr')}
+                        ${renderSpotBtn('zs-2f-2cn')}
+                        ${renderSpotBtn('zs-3f-2ea')}
+                      </div>
+                      <div class="border-t border-dashed border-rose-300 pt-1 text-[9px] text-center font-bold text-rose-800">至善樓 廁所掃區</div>
+                      <div class="grid grid-cols-3 gap-1">
+                        ${renderSpotBtn('zs-wc-m1')}
+                        ${renderSpotBtn('zs-wc-m2')}
+                        ${renderSpotBtn('zs-wc-m3')}
+                        ${renderSpotBtn('zs-wc-f1')}
+                        ${renderSpotBtn('zs-wc-f2')}
+                        ${renderSpotBtn('zs-wc-f3')}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="text-center text-xs font-extrabold text-slate-700 pt-1">力 行 樓</div>
+                  <div class="rounded-2xl bg-amber-50/70 border border-amber-200 p-2 space-y-1.5">
+                    <div class="grid grid-cols-11 gap-1">
+                      ${renderSpotBtn('lh-3id')}
+                      ${renderSpotBtn('lh-3ar')}
+                      ${renderSpotBtn('lh-3cn')}
+                      ${renderSpotBtn('lh-3ma')}
+                      ${renderSpotBtn('lh-3er')}
+                      ${renderSpotBtn('lh-3mc')}
+                      ${renderSpotBtn('lh-3mc2')}
+                      ${renderSpotBtn('lh-3ma2')}
+                      ${renderSpotBtn('lh-3dr')}
+                      ${renderSpotBtn('lh-3eb')}
+                      ${renderSpotBtn('lh-3ea')}
+                    </div>
+                    <div class="grid grid-cols-8 gap-1">
+                      ${renderSpotBtn('lh-off-1')}
+                      ${renderSpotBtn('lh-off-2')}
+                      ${renderSpotBtn('lh-off-3')}
+                      ${renderSpotBtn('lh-off-4')}
+                      ${renderSpotBtn('lh-off-5')}
+                      ${renderSpotBtn('lh-off-6')}
+                      ${renderSpotBtn('lh-off-7')}
+                      ${renderSpotBtn('lh-off-8')}
+                      ${renderSpotBtn('lh-off-9')}
+                      ${renderSpotBtn('lh-off-10')}
+                      ${renderSpotBtn('lh-off-11')}
+                      ${renderSpotBtn('lh-off-12')}
+                      ${renderSpotBtn('lh-off-13')}
+                      ${renderSpotBtn('lh-off-14')}
+                      ${renderSpotBtn('lh-off-15')}
+                      ${renderSpotBtn('lh-off-16')}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="col-span-2 space-y-2.5">
+                  <div class="rounded-2xl bg-purple-50 border border-purple-200 p-2 space-y-1.5">
+                    <div class="text-[10px] font-extrabold text-purple-950 text-center">機械科集合場/機械大樓</div>
+                    ${renderSpotBtn('right-mech-2mb', 'w-full')}
+                    ${renderSpotBtn('right-mech-2ma', 'w-full')}
+                  </div>
+                  <div class="rounded-2xl bg-yellow-50 border border-yellow-200 p-2 space-y-2 text-center">
+                    <div class="text-[10px] font-bold text-yellow-900">音樂/模具/廣場/實習處/美術</div>
+                    ${renderSpotBtn('right-square', 'w-full')}
+                    ${renderSpotBtn('right-side-2mc', 'w-full')}
+                  </div>
+                  <div class="rounded-2xl bg-indigo-50/70 border border-indigo-200 p-2 space-y-1.5 text-center">
+                    <div class="text-[10px] font-extrabold text-indigo-950">綜合大樓 / 合作社</div>
+                    ${renderSpotBtn('right-coop', 'w-full')}
+                    ${renderSpotBtn('right-comp-bldg', 'w-full')}
+                    ${renderSpotBtn('right-side-3ea', 'w-full')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-12 gap-2 items-center pt-1">
+                <div class="col-span-2 rounded-xl bg-emerald-200/80 border border-emerald-300 p-2 text-center">
+                  <div class="text-[10px] font-extrabold text-emerald-950 mb-1">建築大樓</div>
+                  ${renderSpotBtn('bot-arch-bldg', 'w-full')}
+                </div>
+                <div class="col-span-2 rounded-xl bg-rose-100/80 border border-rose-200 p-2 text-center">
+                  <div class="text-[10px] font-extrabold text-rose-950 mb-1">學生活動中心</div>
+                  ${renderSpotBtn('bot-act-center', 'w-full')}
+                </div>
+                <div class="col-span-3 rounded-xl bg-slate-100 border border-slate-200 p-2 text-center space-y-1">
+                  <div class="text-[10px] font-bold text-slate-700">車道 / 大門</div>
+                  ${renderSpotBtn('bot-lane', 'w-full')}
+                </div>
+                <div class="col-span-2 rounded-xl bg-lime-100/80 border border-lime-300 p-2 text-center">
+                  <div class="text-[10px] font-extrabold text-lime-950 mb-1">花園 / 映月池</div>
+                  ${renderSpotBtn('bot-garden', 'w-full')}
+                </div>
+                <div class="col-span-3 rounded-xl bg-sky-100/80 border border-sky-200 p-2 text-center">
+                  <div class="text-[10px] font-extrabold text-sky-950 mb-1">電機大樓</div>
+                  ${renderSpotBtn('bot-ee-bldg', 'w-full')}
+                </div>
+              </div>
+
+              <div class="rounded-xl bg-stone-100 border border-stone-200 px-4 py-2 flex items-center justify-between gap-4">
+                ${renderSpotBtn('bot-road-1', 'px-4')}
+                <span class="text-xs font-extrabold text-stone-700 tracking-widest">中 山 路</span>
+                ${renderSpotBtn('bot-road-2', 'px-4')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderChecklistItems(area, items, adjMap) {
+      const step = Number(state.scoringConfig.stepPoints) || 1;
+      return `
+        <div class="divide-y divide-slate-100">
+          ${items
+            .map((itemName, idx) => {
+              const curVal = Number(adjMap[itemName] || 0);
+              const valBadge =
+                curVal > 0
+                  ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-extrabold">+${curVal} 分</span>`
+                  : curVal < 0
+                  ? `<span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 text-xs font-extrabold">${curVal} 分</span>`
+                  : `<span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500 text-xs font-semibold">0 分</span>`;
+
+              return `
+                <div class="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-6 h-6 rounded-full bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center shrink-0">
+                      ${idx + 1}
+                    </span>
+                    <span class="text-sm font-semibold text-slate-800">${escapeHtml(itemName)}</span>
+                  </div>
+
+                  <div class="flex items-center gap-2 self-end sm:self-auto">
+                    ${valBadge}
+                    <button
+                      type="button"
+                      onclick="adjustItemScore('${area}', '${escapeHtml(itemName.replace(/'/g, "\\'"))}', -1)"
+                      class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 active:scale-95 border border-rose-200 text-rose-700 font-extrabold text-xs cursor-pointer transition"
+                    >
+                      -${step} 分
+                    </button>
+                    <button
+                      type="button"
+                      onclick="adjustItemScore('${area}', '${escapeHtml(itemName.replace(/'/g, "\\'"))}', 1)"
+                      class="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 active:scale-95 border border-emerald-200 text-emerald-700 font-extrabold text-xs cursor-pointer transition"
+                    >
+                      +${step} 分
+                    </button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    }
+
+    // ========================
+    // 模組二：班級查詢 渲染
+    // ========================
+    function renderClassQueryModule() {
+      const qs = state.classQuerySession;
+      const filteredClasses = getFilteredClassesByGrade(qs.selectedGrade);
+      const currentClassVal = filteredClasses.includes(qs.selectedClass)
+        ? qs.selectedClass
+        : filteredClasses[0] || ALL_39_CLASSES[0];
+
+      if (!qs.authenticatedClass) {
+        return `
+          <div class="max-w-lg mx-auto bg-white rounded-3xl shadow-sm border border-slate-200 p-6 sm:p-8 animate-pop-in">
+            <div class="text-center mb-6">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-sky-100 text-sky-700 text-2xl font-bold mb-3">🏫</span>
+              <h2 class="text-2xl font-extrabold text-slate-800">班級查詢系統</h2>
+            </div>
+
+            <form onsubmit="handleClassQueryLogin(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">選擇年級</label>
+                <select
+                  onchange="handleClassQueryGradeChange(this.value)"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-medium focus:border-sky-500 focus:bg-white focus:outline-none"
+                >
+                  <option value="全部" ${qs.selectedGrade === '全部' ? 'selected' : ''}>全部年級（39班）</option>
+                  <option value="一年級" ${qs.selectedGrade === '一年級' ? 'selected' : ''}>一年級</option>
+                  <option value="二年級" ${qs.selectedGrade === '二年級' ? 'selected' : ''}>二年級</option>
+                  <option value="三年級" ${qs.selectedGrade === '三年級' ? 'selected' : ''}>三年級</option>
+                  <option value="綜能科" ${qs.selectedGrade === '綜能科' ? 'selected' : ''}>綜能科</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">選擇班級</label>
+                <select
+                  name="classSelect"
+                  onchange="state.classQuerySession.selectedClass = this.value;"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-bold focus:border-sky-500 focus:bg-white focus:outline-none"
+                >
+                  ${filteredClasses
+                    .map(
+                      (cls) =>
+                        `<option value="${escapeHtml(cls)}" ${cls === currentClassVal ? 'selected' : ''}>${escapeHtml(cls)}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">密碼</label>
+                <input
+                  type="password"
+                  name="classPassword"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-mono text-lg tracking-widest focus:border-sky-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              ${
+                qs.loginError
+                  ? `<div class="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 text-sm font-medium">${escapeHtml(qs.loginError)}</div>`
+                  : ''
+              }
+
+              <button
+                type="submit"
+                class="w-full py-3.5 px-6 rounded-2xl bg-sky-600 hover:bg-sky-700 active:scale-[0.99] text-white font-bold text-base shadow-md shadow-sky-600/20 transition cursor-pointer"
+              >
+                登入查詢班級成績
+              </button>
+            </form>
+          </div>
+        `;
+      }
+
+      if (qs.mustChangePassword) {
+        return `
+          <div class="max-w-lg mx-auto bg-white rounded-3xl shadow-sm border border-amber-300 p-6 sm:p-8 animate-pop-in">
+            <div class="text-center mb-5">
+              <span class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-100 text-amber-700 text-2xl font-bold mb-3">🔐</span>
+              <h2 class="text-2xl font-extrabold text-slate-800">${escapeHtml(qs.authenticatedClass)} · 首次登入更新密碼</h2>
+              <p class="text-sm text-slate-600 mt-1">
+                您目前使用初始密碼登入，請設定一組新的班級查詢密碼（至少 4 碼），更新後將自動同步至衛生組系統。
+              </p>
+            </div>
+
+            <form onsubmit="handleUpdateClassPassword(event)" class="space-y-4">
+              <div>
+                <label class="block text-sm font-semibold text-slate-700 mb-1.5">設定新密碼</label>
+                <input
+                  type="password"
+                  name="newPassword"
+                  required
+                  minlength="4"
+                  placeholder="請輸入新密碼（至少 4 碼）"
+                  class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-slate-800 font-mono text-lg tracking-widest focus:border-amber-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              ${
+                qs.loginError
+                  ? `<div class="rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 text-sm font-medium">${escapeHtml(qs.loginError)}</div>`
+                  : ''
+              }
+
+              <div class="flex gap-3">
+                <button
+                  type="button"
+                  onclick="state.classQuerySession.authenticatedClass = null; state.classQuerySession.mustChangePassword = false; render();"
+                  class="w-1/3 py-3 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer"
+                >
+                  返回
+                </button>
+                <button
+                  type="submit"
+                  class="w-2/3 py-3 px-6 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-sm shadow-md cursor-pointer"
+                >
+                  確認更新密碼並查看成績
+                </button>
+              </div>
+            </form>
+          </div>
+        `;
+      }
+
+      const clsName = qs.authenticatedClass;
+      const todayRecs = state.records.filter((r) => r.date === state.currentDate && r.className === clsName);
+
+      const todayInnerAvg =
+        todayRecs.length > 0
+          ? (todayRecs.reduce((s, r) => s + Number(r.innerScore || 0), 0) / todayRecs.length).toFixed(1)
+          : '—';
+      const todayOuterAvg =
+        todayRecs.length > 0
+          ? (todayRecs.reduce((s, r) => s + Number(r.outerScore || 0), 0) / todayRecs.length).toFixed(1)
+          : '—';
+      const todayTotalAvg =
+        todayRecs.length > 0
+          ? (todayRecs.reduce((s, r) => s + Number(r.avgScore || 0), 0) / todayRecs.length).toFixed(1)
+          : '—';
+
+      const totalWeeks = Math.max(1, calculateWeekNumber(state.currentDate, state.semesterStartDate));
+      const selectedWeek = Math.min(Math.max(1, Number(qs.selectedWeek) || totalWeeks), Math.max(totalWeeks, 20));
+      const weekDays = getWeekDays(selectedWeek, state.semesterStartDate);
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+              <div class="flex items-center gap-2.5">
+                <span class="px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-bold">${escapeHtml(getClassInfo(clsName).group)}</span>
+                <h2 class="text-2xl sm:text-3xl font-extrabold text-slate-900">${escapeHtml(clsName)}</h2>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-500 mt-1">查詢日期：<strong>${escapeHtml(state.currentDate)}</strong></p>
+            </div>
+            <button
+              type="button"
+              onclick="state.classQuerySession.authenticatedClass = null; state.classQuerySession.loginError = ''; render();"
+              class="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm self-start sm:self-auto cursor-pointer"
+            >
+              切換班級 / 登出
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white rounded-3xl border border-teal-200 p-5 shadow-xs">
+              <div class="text-xs font-bold text-teal-700">當日內掃成績</div>
+              <div class="text-3xl sm:text-4xl font-extrabold text-teal-800 mt-2">${todayInnerAvg}</div>
+              <div class="text-xs text-slate-400 mt-1">基準分 ${state.scoringConfig.baseScore} 分</div>
+            </div>
+            <div class="bg-white rounded-3xl border border-sky-200 p-5 shadow-xs">
+              <div class="text-xs font-bold text-sky-700">當日外掃成績</div>
+              <div class="text-3xl sm:text-4xl font-extrabold text-sky-800 mt-2">${todayOuterAvg}</div>
+              <div class="text-xs text-slate-400 mt-1">基準分 ${state.scoringConfig.baseScore} 分</div>
+            </div>
+            <div class="bg-gradient-to-br from-slate-800 to-slate-900 text-white rounded-3xl p-5 shadow-xs">
+              <div class="text-xs font-bold text-teal-300">當日綜合平均分數</div>
+              <div class="text-3xl sm:text-4xl font-extrabold text-white mt-2">${todayTotalAvg}</div>
+              <div class="text-xs text-slate-300 mt-1">依當日各時段評分平均計算</div>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            <h3 class="text-lg font-extrabold text-slate-800 mb-4">🕒 當日三時段評分明細（${escapeHtml(state.currentDate)}）</h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              ${TIME_SLOTS.map((slot) => {
+                const rec = todayRecs.find((r) => r.slot === slot.id);
+                return `
+                  <div class="rounded-2xl border ${rec ? 'border-teal-200 bg-teal-50/30' : 'border-slate-200 bg-slate-50/60'} p-4 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-slate-800 text-sm">${escapeHtml(slot.label)}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        rec ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                      }">
+                        ${rec ? '已評分' : '尚無紀錄'}
+                      </span>
+                    </div>
+                    ${
+                      rec
+                        ? `
+                          <div class="grid grid-cols-3 gap-2 text-center pt-1">
+                            <div class="bg-white rounded-xl p-2 border border-slate-100">
+                              <div class="text-[11px] text-slate-500">內掃</div>
+                              <div class="text-base font-extrabold text-teal-700">${rec.innerScore}</div>
+                            </div>
+                            <div class="bg-white rounded-xl p-2 border border-slate-100">
+                              <div class="text-[11px] text-slate-500">外掃</div>
+                              <div class="text-base font-extrabold text-sky-700">${rec.outerScore}</div>
+                            </div>
+                            <div class="bg-white rounded-xl p-2 border border-slate-100">
+                              <div class="text-[11px] text-slate-500">均分</div>
+                              <div class="text-base font-extrabold text-slate-900">${rec.avgScore}</div>
+                            </div>
+                          </div>
+                          <div class="text-xs text-slate-600 pt-1">
+                            <span class="font-semibold text-slate-700">備註：</span>${escapeHtml(rec.note || '無')}
+                          </div>
+                          <div class="text-[11px] text-slate-400">稽核衛糾：${escapeHtml(rec.inspectorName)}</div>
+                        `
+                        : `<p class="text-xs text-slate-400 py-4 text-center">此時段尚未有評分資料</p>`
+                    }
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+              <div>
+                <h3 class="text-lg font-extrabold text-slate-800">📅 週成績列表（星期一至星期五）</h3>
+                <p class="text-xs text-slate-500">顯示內掃成績、外掃成績、當日均分與加減分備註</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <label class="text-xs font-bold text-slate-700" for="class-week-select">週次查詢：</label>
+                <select
+                  id="class-week-select"
+                  onchange="state.classQuerySession.selectedWeek = Number(this.value); render();"
+                  class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 focus:border-sky-500 focus:outline-none cursor-pointer"
+                >
+                  ${Array.from({ length: Math.max(totalWeeks + 2, 12) }, (_, i) => i + 1)
+                    .map((w) => {
+                      const days = getWeekDays(w, state.semesterStartDate);
+                      return `<option value="${w}" ${w === selectedWeek ? 'selected' : ''}>第 ${w} 週（${days[0]} ~ ${days[4]}）</option>`;
+                    })
+                    .join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                    <th class="py-3 px-4 rounded-tl-xl">星期 / 日期</th>
+                    <th class="py-3 px-4">內掃成績</th>
+                    <th class="py-3 px-4">外掃成績</th>
+                    <th class="py-3 px-4">當日均分</th>
+                    <th class="py-3 px-4 rounded-tr-xl">加減分備註</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${weekDays
+                    .map((dStr) => {
+                      const dayRecs = state.records.filter((r) => r.date === dStr && r.className === clsName);
+                      const wName = getWeekdayChinese(dStr);
+                      const innerVal =
+                        dayRecs.length > 0
+                          ? (dayRecs.reduce((s, r) => s + Number(r.innerScore || 0), 0) / dayRecs.length).toFixed(1)
+                          : '—';
+                      const outerVal =
+                        dayRecs.length > 0
+                          ? (dayRecs.reduce((s, r) => s + Number(r.outerScore || 0), 0) / dayRecs.length).toFixed(1)
+                          : '—';
+                      const dayAvg =
+                        dayRecs.length > 0
+                          ? (dayRecs.reduce((s, r) => s + Number(r.avgScore || 0), 0) / dayRecs.length).toFixed(1)
+                          : '—';
+                      const remarks =
+                        dayRecs.length > 0
+                          ? dayRecs
+                              .map((r) => {
+                                const sShort = TIME_SLOTS.find((t) => t.id === r.slot)?.short || r.slot;
+                                const diffI = Number(r.innerScore) - Number(r.baseScore ?? state.scoringConfig.baseScore);
+                                const diffO = Number(r.outerScore) - Number(r.baseScore ?? state.scoringConfig.baseScore);
+                                const diffStr = `內${diffI >= 0 ? '+' + diffI : diffI}/外${diffO >= 0 ? '+' + diffO : diffO}`;
+                                return `[${sShort} ${diffStr}] ${r.note || ''}`;
+                              })
+                              .join('；')
+                          : '尚無評分紀錄';
+
+                      return `
+                        <tr class="hover:bg-slate-50/80 ${dStr === state.currentDate ? 'bg-sky-50/40' : ''}">
+                          <td class="py-3 px-4 font-bold text-slate-800 whitespace-nowrap">
+                            ${escapeHtml(wName)} <span class="text-slate-500 font-normal ml-1">${escapeHtml(dStr)}</span>
+                          </td>
+                          <td class="py-3 px-4 font-bold text-teal-700">${innerVal}</td>
+                          <td class="py-3 px-4 font-bold text-sky-700">${outerVal}</td>
+                          <td class="py-3 px-4 font-extrabold text-slate-900">${dayAvg}</td>
+                          <td class="py-3 px-4 text-xs sm:text-sm text-slate-600">${escapeHtml(remarks)}</td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ========================
+    // 模組三：衛生組ㄉ窩 渲染
+    // ========================
+    function renderSanitationOfficeModule() {
+      const os = state.officeState;
+      const latestMapFeedback = Array.isArray(state.mapZoneFeedbackLogs) ? state.mapZoneFeedbackLogs.slice(0, 8) : [];
+      const tabs = [
+        { id: 'daily_merged', label: '當日合併報表' },
+        { id: 'weekly_rank', label: '週排名報表' },
+        { id: 'unscored_list', label: '未評分衛糾名單' },
+        { id: 'history_edit', label: '歷史評分紀錄編修' },
+        { id: 'inspector_pin', label: '衛糾 PIN 碼管理' },
+        { id: 'scoring_std', label: '評分標準管理' },
+        { id: 'class_accounts', label: '班級查詢帳號設定' },
+        { id: 'cloud_settings', label: '雲端設定' }
+      ];
+
+      let subContent = '';
+      switch (os.activeTab) {
+        case 'daily_merged':
+          subContent = renderDailyMergedReport();
+          break;
+        case 'weekly_rank':
+          subContent = renderWeeklyRankingReport();
+          break;
+        case 'unscored_list':
+          subContent = renderUnscoredInspectorsList();
+          break;
+        case 'history_edit':
+          subContent = renderHistoryRecordsEditor();
+          break;
+        case 'inspector_pin':
+          subContent = renderInspectorPinManager();
+          break;
+        case 'scoring_std':
+          subContent = renderScoringStandardsManager();
+          break;
+        case 'class_accounts':
+          subContent = renderClassAccountsManager();
+          break;
+        case 'cloud_settings':
+          subContent = renderCloudSettingsManager();
+          break;
+        default:
+          subContent = renderDailyMergedReport();
+      }
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-3 sm:p-4">
+            <div class="flex flex-wrap gap-2">
+              ${tabs
+                .map(
+                  (t) => `
+                    <button
+                      type="button"
+                      onclick="state.officeState.activeTab = '${t.id}'; render();"
+                      class="px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-bold transition cursor-pointer ${
+                        os.activeTab === t.id
+                          ? 'bg-teal-600 text-white shadow-sm'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }"
+                    >
+                      ${escapeHtml(t.label)}
+                    </button>
+                  `
+                )
+                .join('')}
+            </div>
+          </div>
+
+          ${
+            latestMapFeedback.length > 0
+              ? `<div class="bg-teal-50/80 rounded-3xl border border-teal-200 p-4 sm:p-5 space-y-2.5">
+                   <div class="flex flex-wrap items-center justify-between gap-2">
+                     <div class="text-sm font-extrabold text-teal-950">
+                       🗺️ 平面圖班級編輯反饋紀錄（已同步雲端 · 最近更新：${escapeHtml(state.cloudConfig.lastSyncTime || '')}）
+                     </div>
+                     <span class="text-xs font-bold text-teal-800">共 ${latestMapFeedback.length} 筆最新反饋</span>
+                   </div>
+                   <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                     ${latestMapFeedback
+                       .slice(0, 4)
+                       .map(
+                         (fb) => `
+                           <div class="rounded-2xl bg-white border border-teal-200/80 px-3.5 py-2 text-xs flex items-center justify-between gap-2">
+                             <div class="truncate">
+                               <span class="font-extrabold text-slate-800">${escapeHtml(fb.areaTitle)}</span>
+                               <span class="text-slate-500 mx-1">(${escapeHtml(fb.sweepLabel)})：</span>
+                               <span class="line-through text-slate-400">${escapeHtml(fb.oldClassName)}</span>
+                               <span class="mx-1 font-bold text-teal-700">→</span>
+                               <span class="font-extrabold text-teal-900">${escapeHtml(fb.newClassName)}</span>
+                             </div>
+                             <span class="text-[11px] text-slate-400 shrink-0">${escapeHtml(fb.updatedAt)}</span>
+                           </div>
+                         `
+                       )
+                       .join('')}
+                   </div>
+                 </div>`
+              : ''
+          }
+
+          <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            ${subContent}
+          </div>
+        </div>
+      `;
+    }
+
+    // (1) 當日合併報表（第 1 週起始時間改用日期選單設定）
+    function renderDailyMergedReport() {
+      const os = state.officeState;
+      const targetDate = os.mergedDate || state.currentDate;
+      const gradeFilter = os.mergedGradeFilter || '全部';
+      const weekNum = calculateWeekNumber(targetDate, state.semesterStartDate);
+      const weekDays = getWeekDays(weekNum, state.semesterStartDate);
+      const classes = getFilteredClassesByGrade(gradeFilter);
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-xl font-extrabold text-slate-800">當日合併報表</h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                目前所屬：<strong>第 ${weekNum} 週</strong>（本週一至五：${escapeHtml(weekDays[0])} ~ ${escapeHtml(weekDays[4])}）· 顯示 ${classes.length} 個班級
+              </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">
+                <span>第1週起始日</span>
+                <input
+                  type="date"
+                  value="${escapeHtml(state.semesterStartDate)}"
+                  onchange="if(this.value){ state.semesterStartDate = this.value; saveState(state); showToast('已更新學期第1週起始日為 ' + this.value); render(); }"
+                  class="bg-white border border-amber-300 rounded-lg px-2 py-0.5 text-xs font-mono font-bold text-slate-800 cursor-pointer"
+                />
+              </label>
+
+              <label class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-700">
+                <span>週次查詢</span>
+                <select
+                  onchange="const w = Number(this.value); const d = getWeekDays(w, state.semesterStartDate); state.officeState.mergedWeek = w; state.officeState.mergedDate = d[0]; render();"
+                  class="bg-transparent font-bold text-slate-900 focus:outline-none cursor-pointer"
+                >
+                  ${Array.from({ length: 20 }, (_, i) => i + 1)
+                    .map(
+                      (w) =>
+                        `<option value="${w}" ${w === weekNum ? 'selected' : ''}>第 ${w} 週</option>`
+                    )
+                    .join('')}
+                </select>
+              </label>
+
+              <input
+                type="date"
+                value="${escapeHtml(targetDate)}"
+                onchange="state.officeState.mergedDate = this.value || state.currentDate; render();"
+                class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800"
+              />
+
+              <button
+                type="button"
+                onclick="const todayStr = formatDateYMD(new Date()); state.currentDate = todayStr; state.officeState.mergedDate = todayStr; state.officeState.mergedWeek = calculateWeekNumber(todayStr, state.semesterStartDate); saveState(state); render();"
+                class="px-3.5 py-2 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-900 text-xs sm:text-sm font-bold cursor-pointer transition"
+              >
+                回到今日
+              </button>
+
+              <select
+                onchange="state.officeState.mergedGradeFilter = this.value; render();"
+                class="px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="全部" ${gradeFilter === '全部' ? 'selected' : ''}>全部年級</option>
+                <option value="一年級" ${gradeFilter === '一年級' ? 'selected' : ''}>一年級</option>
+                <option value="二年級" ${gradeFilter === '二年級' ? 'selected' : ''}>二年級</option>
+                <option value="三年級" ${gradeFilter === '三年級' ? 'selected' : ''}>三年級</option>
+                <option value="綜能科" ${gradeFilter === '綜能科' ? 'selected' : ''}>綜能科</option>
+              </select>
+
+              <button
+                type="button"
+                onclick="exportMergedDailyCsv('${escapeHtml(targetDate)}', '${escapeHtml(gradeFilter)}')"
+                class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer transition"
+              >
+                匯出 CSV 報表
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr class="bg-slate-800 text-white">
+                  <th class="py-3 px-3 rounded-tl-xl">序號</th>
+                  <th class="py-3 px-3">班級</th>
+                  <th class="py-3 px-3">組別</th>
+                  <th class="py-3 px-3">早上均分</th>
+                  <th class="py-3 px-3">中午均分</th>
+                  <th class="py-3 px-3">下午均分</th>
+                  <th class="py-3 px-3">內掃均分</th>
+                  <th class="py-3 px-3">外掃均分</th>
+                  <th class="py-3 px-3">當日綜合均分</th>
+                  <th class="py-3 px-3 rounded-tr-xl">備註</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200/80">
+                ${classes
+                  .map((cls, idx) => {
+                    const info = getClassInfo(cls);
+                    const colorClass = CLASS_ROW_PALETTE[idx % CLASS_ROW_PALETTE.length];
+                    const dayRecs = state.records.filter((r) => r.date === targetDate && r.className === cls);
+                    const slotAvg = (sId) => {
+                      const found = dayRecs.find((r) => r.slot === sId);
+                      return found ? found.avgScore : '—';
+                    };
+                    const innerAvg =
+                      dayRecs.length > 0
+                        ? (dayRecs.reduce((s, r) => s + Number(r.innerScore || 0), 0) / dayRecs.length).toFixed(1)
+                        : '—';
+                    const outerAvg =
+                      dayRecs.length > 0
+                        ? (dayRecs.reduce((s, r) => s + Number(r.outerScore || 0), 0) / dayRecs.length).toFixed(1)
+                        : '—';
+                    const totalAvg =
+                      dayRecs.length > 0
+                        ? (dayRecs.reduce((s, r) => s + Number(r.avgScore || 0), 0) / dayRecs.length).toFixed(1)
+                        : '—';
+                    const noteText =
+                      dayRecs.length > 0
+                        ? dayRecs
+                            .map((r) => {
+                              const areaTag = r.detectedAreaLabel ? `(${r.detectedAreaLabel})` : '';
+                              return `${areaTag}${r.note}`;
+                            })
+                            .join('；')
+                        : '—';
+
+                    return `
+                      <tr class="${colorClass} hover:brightness-98 transition">
+                        <td class="py-2.5 px-3 font-bold text-slate-700">${idx + 1}</td>
+                        <td class="py-2.5 px-3 font-extrabold text-slate-900 whitespace-nowrap">${escapeHtml(cls)}</td>
+                        <td class="py-2.5 px-3 text-slate-700 whitespace-nowrap">${escapeHtml(info.group)}</td>
+                        <td class="py-2.5 px-3 font-semibold text-slate-800">${slotAvg('morning')}</td>
+                        <td class="py-2.5 px-3 font-semibold text-slate-800">${slotAvg('noon')}</td>
+                        <td class="py-2.5 px-3 font-semibold text-slate-800">${slotAvg('afternoon')}</td>
+                        <td class="py-2.5 px-3 font-bold text-teal-800">${innerAvg}</td>
+                        <td class="py-2.5 px-3 font-bold text-sky-800">${outerAvg}</td>
+                        <td class="py-2.5 px-3 font-extrabold text-slate-950">${totalAvg}</td>
+                        <td class="py-2.5 px-3 text-slate-700 max-w-xs truncate" title="${escapeHtml(noteText)}">${escapeHtml(noteText)}</td>
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // (2) 週排名報表
+    function renderWeeklyRankingReport() {
+      const rankWeek = Number(state.officeState.rankWeek) || calculateWeekNumber(state.currentDate, state.semesterStartDate);
+      const weekDays = getWeekDays(rankWeek, state.semesterStartDate);
+      const rankingsByGroup = computeGroupWeeklyRankings(rankWeek);
+      const groups = ['一年級', '二年級', '三年級', '綜能科'];
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-xl font-extrabold text-slate-800">週排名報表（第 ${rankWeek} 週）</h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                統計區間：<strong>${escapeHtml(weekDays[0])}（一） ~ ${escapeHtml(weekDays[4])}（五）</strong>· 前三名以「冠軍、亞軍、季軍」呈現，同分名次相同且後續延續名次。
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs font-bold text-slate-700">選擇週次：</label>
+              <select
+                onchange="state.officeState.rankWeek = Number(this.value); render();"
+                class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 cursor-pointer"
+              >
+                ${Array.from({ length: 20 }, (_, i) => i + 1)
+                  .map((w) => `<option value="${w}" ${w === rankWeek ? 'selected' : ''}>第 ${w} 週</option>`)
+                  .join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            ${groups
+              .map((gName) => {
+                const rows = rankingsByGroup[gName] || [];
+                return `
+                  <div class="rounded-2xl border border-slate-200 overflow-hidden">
+                    <div class="bg-slate-800 text-white px-4 py-3 font-extrabold text-sm flex items-center justify-between">
+                      <span>🏆 ${escapeHtml(gName)} 週排名</span>
+                      <span class="text-xs text-teal-300">第 ${rankWeek} 週</span>
+                    </div>
+                    <div class="divide-y divide-slate-100 max-h-96 overflow-y-auto custom-scrollbar">
+                      ${rows
+                        .map((r) => {
+                          let medalBadge = 'bg-slate-100 text-slate-700';
+                          if (r.rankLabel === '冠軍') medalBadge = 'bg-amber-100 text-amber-900 ring-1 ring-amber-400';
+                          else if (r.rankLabel === '亞軍') medalBadge = 'bg-slate-200 text-slate-900 ring-1 ring-slate-400';
+                          else if (r.rankLabel === '季軍') medalBadge = 'bg-orange-100 text-orange-900 ring-1 ring-orange-400';
+
+                          return `
+                            <div class="px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm bg-white hover:bg-slate-50">
+                              <div class="flex items-center gap-3">
+                                <span class="px-2.5 py-0.5 rounded-full text-xs font-extrabold ${medalBadge}">
+                                  ${escapeHtml(r.rankLabel)}
+                                </span>
+                                <span class="font-extrabold text-slate-900">${escapeHtml(r.className)}</span>
+                              </div>
+                              <div class="text-right">
+                                <span class="font-extrabold text-teal-700">${r.weekAvg !== null ? r.weekAvg + ' 分' : '尚無成績'}</span>
+                                <span class="text-[11px] text-slate-400 ml-1.5">(${r.recordCount} 筆)</span>
+                              </div>
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // (3) 未評分衛糾名單
+    function renderUnscoredInspectorsList() {
+      const os = state.officeState;
+      const targetDate = os.unscoredDate || state.currentDate;
+      const slotFilter = os.unscoredSlot || 'all';
+      const slotsToShow = slotFilter === 'all' ? TIME_SLOTS : TIME_SLOTS.filter((s) => s.id === slotFilter);
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-xl font-extrabold text-slate-800">未評分衛糾名單</h3>
+              <p class="text-xs text-slate-500 mt-0.5">依時段列出各衛糾人員尚未完成評分的負責班級</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value="${escapeHtml(targetDate)}"
+                onchange="state.officeState.unscoredDate = this.value || state.currentDate; render();"
+                class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800"
+              />
+              <select
+                onchange="state.officeState.unscoredSlot = this.value; render();"
+                class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="all" ${slotFilter === 'all' ? 'selected' : ''}>全部時段</option>
+                ${TIME_SLOTS.map(
+                  (s) => `<option value="${s.id}" ${slotFilter === s.id ? 'selected' : ''}>${escapeHtml(s.label)}</option>`
+                ).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th class="py-3 px-3">日期 / 時段</th>
+                  <th class="py-3 px-3">班級</th>
+                  <th class="py-3 px-3">判別區域 / 平面圖反饋</th>
+                  <th class="py-3 px-3">衛糾</th>
+                  <th class="py-3 px-3">內掃</th>
+                  <th class="py-3 px-3">外掃</th>
+                  <th class="py-3 px-3">均分</th>
+                  <th class="py-3 px-3">備註</th>
+                  <th class="py-3 px-3">佐證照片</th>
+                  <th class="py-3 px-3 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${
+                  filtered.length === 0
+                    ? `<tr><td colspan="10" class="py-8 text-center text-slate-400">查無符合篩選條件的評分紀錄</td></tr>`
+                    : filtered
+                        .map((rec) => {
+                          const isEditing = os.editingRecordId === rec.id;
+                          const sShort = TIME_SLOTS.find((t) => t.id === rec.slot)?.short || rec.slot;
+                          return `
+                            <tr class="hover:bg-slate-50">
+                              <td class="py-2.5 px-3 whitespace-nowrap">
+                                <div class="font-semibold text-slate-800">${escapeHtml(rec.date)}</div>
+                                <div class="text-xs text-slate-500">${escapeHtml(sShort)}</div>
+                              </td>
+                              <td class="py-2.5 px-3 font-extrabold text-slate-900 whitespace-nowrap">${escapeHtml(rec.className)}</td>
+                              <td class="py-2.5 px-3">
+                                <span class="px-2 py-0.5 rounded-md text-xs font-bold ${
+                                  rec.detectedAreaLabel === '外掃區域'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-teal-100 text-teal-900'
+                                }">${escapeHtml(rec.detectedAreaLabel || '內掃區域')}</span>
+                                <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(rec.mapLocation || '')}</div>
+                              </td>
+                              <td class="py-2.5 px-3 text-slate-700 whitespace-nowrap">${escapeHtml(rec.inspectorName)}</td>
+                              <td class="py-2.5 px-3">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-inner-${escapeHtml(rec.id)}" type="number" value="${rec.innerScore}" class="w-16 rounded-lg border border-teal-400 px-2 py-1 font-bold" />`
+                                    : `<span class="font-bold text-teal-700">${rec.innerScore}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-outer-${escapeHtml(rec.id)}" type="number" value="${rec.outerScore}" class="w-16 rounded-lg border border-sky-400 px-2 py-1 font-bold" />`
+                                    : `<span class="font-bold text-sky-700">${rec.outerScore}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3 font-extrabold text-slate-800">${rec.avgScore}</td>
+                              <td class="py-2.5 px-3 max-w-xs">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-note-${escapeHtml(rec.id)}" type="text" value="${escapeHtml(rec.note)}" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" />`
+                                    : `<span class="text-slate-600">${escapeHtml(rec.note)}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onclick='openPhotoModal(${JSON.stringify(rec.photo || createMockPhotoDataUrl(rec.className, "內掃區域", rec.date, rec.inspectorName))}, "${escapeHtml(rec.date)} ${escapeHtml(rec.className)}")'
+                                  class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold cursor-pointer"
+                                >
+                                  檢視照片
+                                </button>
+                              </td>
+                              <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                                ${
+                                  isEditing
+                                    ? `<button
+                                        type="button"
+                                        onclick="saveEditedRecord('${escapeHtml(rec.id)}')"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                      >
+                                        儲存
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onclick="state.officeState.editingRecordId = null; render();"
+                                        class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                                      >
+                                        取消
+                                      </button>`
+                                    : `<button
+                                        type="button"
+                                        onclick="state.officeState.editingRecordId = '${escapeHtml(rec.id)}'; render();"
+                                        class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                                      >
+                                        修改
+                                      </button>`
+                                }
+                                <button
+                                  type="button"
+                                  onclick="deleteHistoryRecord('${escapeHtml(rec.id)}')"
+                                  class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold cursor-pointer"
+                                >
+                                  刪除
+                                </button>
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // (5) 衛糾 PIN 碼管理（勾選班級並於新增後自動隱藏已分配班級）
+    function renderInspectorPinManager() {
+      const os = state.officeState;
+      const takenForNew = getTakenClassesByOtherInspectors(null);
+      const searchNew = (os.newInspectorSearch || '').trim().toLowerCase();
+      const newAreaOptions = buildInspectorAreaOptions(takenForNew, searchNew);
+      const hiddenCountForNew = takenForNew.size;
+
+      return `
+        <div class="space-y-6">
+          <div>
+            <h3 class="text-xl font-bold text-slate-800">衛糾 PIN 碼與負責班級管理</h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              可新增衛糾人員並以勾選方式選取負責班級/掃區；新增後每筆人員皆支援「設定負責區域」/「收合負責區域」與「移除」，且已被其他衛糾選取的班級區域會自動隱藏，僅保留尚未選取的班級區域。
+            </p>
+          </div>
+
+          <!-- 新增衛糾人員帳號卡片（仿截圖版面與勾選式區域選擇器） -->
+          <form onsubmit="addNewInspector(event)" class="rounded-3xl bg-[#fcfbf8] border border-stone-200 p-5 sm:p-6 shadow-xs space-y-4">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="text"
+                  value="${escapeHtml(os.newInspectorName)}"
+                  oninput="state.officeState.newInspectorName = this.value;"
+                  placeholder="輸入衛糾人員姓名..."
+                  class="w-40 sm:w-48 rounded-2xl border border-stone-300 bg-white px-4 py-2 text-base font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                />
+                <select
+                  aria-label="選擇人員身份"
+                  onchange="state.officeState.newInspectorRole = this.value; render();"
+                  class="px-3 py-1.5 rounded-full bg-stone-100 border border-stone-200 text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+                >
+                  <option value="衛糾隊員" ${(os.newInspectorRole || '衛糾隊員') === '衛糾隊員' ? 'selected' : ''}>衛糾隊員</option>
+                  <option value="小隊長" ${os.newInspectorRole === '小隊長' ? 'selected' : ''}>小隊長</option>
+                </select>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-1.5">
+                  <label class="text-xs font-extrabold text-stone-600">PIN:</label>
+                  <input
+                    type="text"
+                    value="${escapeHtml(os.newInspectorPin)}"
+                    oninput="state.officeState.newInspectorPin = this.value;"
+                    placeholder="1234"
+                    class="w-24 rounded-2xl border border-stone-300 bg-white px-3 py-1.5 text-center font-mono text-sm font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <label class="text-xs font-extrabold text-stone-600">服務時數:</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value="${Number(os.newInspectorHours ?? 0)}"
+                    oninput="state.officeState.newInspectorHours = this.value;"
+                    class="w-20 rounded-2xl border border-stone-300 bg-white px-3 py-1.5 text-center text-sm font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div class="text-xs sm:text-sm font-bold text-slate-800">
+                ${
+                  os.newInspectorClasses.length > 0
+                    ? escapeHtml(os.newInspectorClasses.join('、'))
+                    : '<span class="text-stone-400 font-medium">尚未勾選負責班級</span>'
+                }
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onclick="state.officeState.newInspectorAreaExpanded = !state.officeState.newInspectorAreaExpanded; render();"
+                  class="px-4 py-2 rounded-2xl border-2 border-slate-900 bg-white hover:bg-slate-50 text-slate-900 text-xs sm:text-sm font-extrabold cursor-pointer transition"
+                >
+                  ${os.newInspectorAreaExpanded ? '收合負責區域' : '設定負責區域'}
+                </button>
+                <button
+                  type="submit"
+                  class="px-4 py-2 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-extrabold shadow-xs cursor-pointer transition"
+                >
+                  新增衛糾帳號
+                </button>
+              </div>
+            </div>
+
+            ${
+              os.newInspectorAreaExpanded
+                ? renderDualColumnAreaPicker({
+                    searchValue: os.newInspectorSearch || '',
+                    onSearchInput: "state.officeState.newInspectorSearch = this.value; render();",
+                    hiddenCount: hiddenCountForNew,
+                    innerOptions: newAreaOptions.inner,
+                    outerOptions: newAreaOptions.outer,
+                    selectedClasses: os.newInspectorClasses || [],
+                    toggleHandlerName: 'toggleNewInspectorClass'
+                  })
+                : ''
+            }
+          </form>
+
+          <!-- 已建立衛糾人員列表（仿截圖卡片樣式，支援設定/收合負責區域與移除） -->
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+            ${state.inspectors
+              .map((insp) => {
+                const takenByOthers = getTakenClassesByOtherInspectors(insp.id);
+                const isExpanded = Boolean(os.expandedInspectorAreas && os.expandedInspectorAreas[insp.id]);
+                const perSearch = ((os.inspectorAreaSearch && os.inspectorAreaSearch[insp.id]) || '').trim().toLowerCase();
+                const opts = buildInspectorAreaOptions(takenByOthers, perSearch);
+                const roleLabel = insp.role || '衛糾隊員';
+
+                return `
+                  <div class="rounded-3xl border border-stone-200 p-5 sm:p-6 bg-[#fcfbf8] shadow-xs space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div class="flex flex-wrap items-center gap-2.5">
+                        <input
+                          type="text"
+                          value="${escapeHtml(insp.name)}"
+                          onchange="updateInspectorField('${escapeHtml(insp.id)}', 'name', this.value)"
+                          class="w-36 sm:w-40 rounded-2xl border border-stone-300 bg-white px-3.5 py-1.5 text-base font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                        />
+                        <select
+                          aria-label="人員身份"
+                          onchange="updateInspectorField('${escapeHtml(insp.id)}', 'role', this.value)"
+                          class="px-3 py-1 rounded-full bg-stone-100 border border-stone-200 text-xs font-bold text-slate-700 focus:outline-none cursor-pointer"
+                        >
+                          <option value="衛糾隊員" ${roleLabel === '衛糾隊員' ? 'selected' : ''}>衛糾隊員</option>
+                          <option value="小隊長" ${roleLabel === '小隊長' ? 'selected' : ''}>小隊長</option>
+                        </select>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-2.5">
+                        <div class="flex items-center gap-1">
+                          <label class="text-xs font-extrabold text-stone-600">PIN:</label>
+                          <input
+                            type="text"
+                            value="${escapeHtml(insp.pin)}"
+                            onchange="updateInspectorField('${escapeHtml(insp.id)}', 'pin', this.value)"
+                            class="w-20 rounded-2xl border border-stone-300 bg-white px-2.5 py-1.5 text-center font-mono text-sm font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                          />
+                        </div>
+                        <div class="flex items-center gap-1">
+                          <label class="text-xs font-extrabold text-stone-600">服務時數:</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0"
+                            value="${Number(insp.serviceHours || 0)}"
+                            onchange="updateInspectorField('${escapeHtml(insp.id)}', 'serviceHours', this.value)"
+                            class="w-16 rounded-2xl border border-stone-300 bg-white px-2 py-1.5 text-center text-sm font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div class="text-xs sm:text-sm font-bold text-slate-800">
+                        ${
+                          insp.assignedClasses && insp.assignedClasses.length > 0
+                            ? escapeHtml(insp.assignedClasses.join('、'))
+                            : '<span class="text-stone-400 font-medium">尚未指派負責班級</span>'
+                        }
+                      </div>
+
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onclick="toggleInspectorAreaCollapse('${escapeHtml(insp.id)}')"
+                          class="px-4 py-2 rounded-2xl ${
+                            isExpanded ? 'border-2 border-slate-900 bg-white' : 'border border-stone-300 bg-white hover:bg-stone-50'
+                          } text-slate-900 text-xs sm:text-sm font-extrabold cursor-pointer transition"
+                        >
+                          ${isExpanded ? '收合負責區域' : '設定負責區域'}
+                        </button>
+                        <button
+                          type="button"
+                          onclick="removeInspectorAccount('${escapeHtml(insp.id)}')"
+                          class="px-4 py-2 rounded-2xl border border-stone-300 bg-white hover:bg-rose-50 hover:border-rose-300 text-slate-700 hover:text-rose-700 text-xs sm:text-sm font-bold cursor-pointer transition"
+                        >
+                          移除
+                        </button>
+                      </div>
+                    </div>
+
+                    ${
+                      isExpanded
+                        ? renderDualColumnAreaPicker({
+                            searchValue: (os.inspectorAreaSearch && os.inspectorAreaSearch[insp.id]) || '',
+                            onSearchInput: `setInspectorAreaSearch('${escapeHtml(insp.id)}', this.value);`,
+                            hiddenCount: takenByOthers.size,
+                            innerOptions: opts.inner,
+                            outerOptions: opts.outer,
+                            selectedClasses: insp.assignedClasses || [],
+                            toggleHandlerName: 'toggleExistingInspectorClass',
+                            inspectorId: insp.id
+                          })
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function buildInspectorAreaOptions(takenSet, searchLower) {
+      const inner = [];
+      const outer = [];
+
+      ALL_39_CLASSES.forEach((cls) => {
+        if (takenSet.has(cls)) return;
+        const matchedZone = CAMPUS_MAP_ZONES.find((z) => z.className === cls);
+        const sweepType = matchedZone ? matchedZone.sweepType : 'inner';
+        const areaDesc = matchedZone ? matchedZone.areaTitle : `${cls} 責任區`;
+        const labelText = `${cls}（${areaDesc}）`;
+
+        if (searchLower) {
+          const hay = `${cls} ${areaDesc} ${sweepType === 'outer' ? '外掃' : '內掃'}`.toLowerCase();
+          if (!hay.includes(searchLower)) return;
+        }
+
+        const item = { cls, areaDesc, labelText };
+        if (sweepType === 'outer') outer.push(item);
+        else inner.push(item);
+      });
+
+      return { inner, outer };
+    }
+
+    function renderDualColumnAreaPicker({
+      searchValue,
+      onSearchInput,
+      hiddenCount,
+      innerOptions,
+      outerOptions,
+      selectedClasses,
+      toggleHandlerName,
+      inspectorId = ''
+    }) {
+      const renderOptionRow = (opt, badgeType) => {
+        const isChecked = selectedClasses.includes(opt.cls);
+        const badgeStyle =
+          badgeType === 'outer'
+            ? 'bg-amber-100/80 text-amber-900 border-amber-200'
+            : 'bg-emerald-100/80 text-emerald-900 border-emerald-200';
+        const badgeText = badgeType === 'outer' ? '外掃' : '內掃';
+        const clickExpr = inspectorId
+          ? `${toggleHandlerName}('${escapeHtml(inspectorId)}', '${escapeHtml(opt.cls)}')`
+          : `${toggleHandlerName}('${escapeHtml(opt.cls)}')`;
+
+        return `
+          <label
+            onclick="${clickExpr}"
+            class="flex items-center gap-2.5 rounded-2xl border ${
+              isChecked ? 'border-sky-400 bg-sky-50/40' : 'border-stone-200 bg-white hover:bg-stone-50'
+            } px-3.5 py-2.5 cursor-pointer select-none transition"
+          >
+            <input
+              type="checkbox"
+              ${isChecked ? 'checked' : ''}
+              onclick="event.stopPropagation(); ${clickExpr}"
+              class="w-4 h-4 rounded border-stone-300 text-sky-600 focus:ring-sky-500 cursor-pointer"
+            />
+            <span class="px-2 py-0.5 rounded-md border text-[11px] font-extrabold shrink-0 ${badgeStyle}">${badgeText}</span>
+            <span class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">${escapeHtml(opt.labelText)}</span>
+          </label>
+        `;
+      };
+
+      return `
+        <div class="pt-3 border-t border-stone-200/80 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              value="${escapeHtml(searchValue)}"
+              oninput="${onSearchInput}"
+              placeholder="篩選班級或掃區名稱..."
+              class="w-full sm:w-72 rounded-2xl border border-stone-300 bg-white px-3.5 py-2 text-xs sm:text-sm text-slate-800 focus:border-sky-500 focus:outline-none"
+            />
+            <div class="text-xs font-extrabold text-amber-800">
+              已隱藏其他衛糾負責的 ${hiddenCount} 個班級/掃區
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="space-y-2">
+              <div class="text-xs font-extrabold text-stone-700 px-1">內掃區域（剩餘 ${innerOptions.length}）</div>
+              <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+                ${
+                  innerOptions.length === 0
+                    ? `<div class="rounded-2xl border border-dashed border-stone-200 bg-white/70 p-4 text-center text-xs text-stone-400">無可勾選的內掃區域</div>`
+                    : innerOptions.map((o) => renderOptionRow(o, 'inner')).join('')
+                }
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="text-xs font-extrabold text-stone-700 px-1">外掃區域（剩餘 ${outerOptions.length}）</div>
+              <div class="space-y-2 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+                ${
+                  outerOptions.length === 0
+                    ? `<div class="rounded-2xl border border-dashed border-stone-200 bg-white/70 p-4 text-center text-xs text-stone-400">無可勾選的外掃區域</div>`
+                    : outerOptions.map((o) => renderOptionRow(o, 'outer')).join('')
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // (7) 班級查詢帳號設定
+    function renderClassAccountsManager() {
+      const gradeFilter = state.officeState.accountGradeFilter || '全部';
+      const classes = getFilteredClassesByGrade(gradeFilter);
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-xl font-bold text-slate-800">班級查詢帳號設定</h3>
+              <p class="text-xs text-slate-500 mt-0.5">
+                第一次預設密碼為 <strong>0000</strong>；班級於「班級查詢」首次以預設密碼登入更新新密碼後，會即時回傳顯示於此。
+              </p>
+            </div>
+            <select
+              onchange="state.officeState.accountGradeFilter = this.value; render();"
+              class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800"
+            >
+              <option value="全部" ${gradeFilter === '全部' ? 'selected' : ''}>全部年級（39班）</option>
+              <option value="一年級" ${gradeFilter === '一年級' ? 'selected' : ''}>一年級</option>
+              <option value="二年級" ${gradeFilter === '二年級' ? 'selected' : ''}>二年級</option>
+              <option value="三年級" ${gradeFilter === '三年級' ? 'selected' : ''}>三年級</option>
+              <option value="綜能科" ${gradeFilter === '綜能科' ? 'selected' : ''}>綜能科</option>
+            </select>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th class="py-3 px-3">班級</th>
+                  <th class="py-3 px-3">年級/組別</th>
+                  <th class="py-3 px-3">目前查詢密碼</th>
+                  <th class="py-3 px-3">密碼狀態</th>
+                  <th class="py-3 px-3 text-right">重設為 0000</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${classes
+                  .map((cls) => {
+                    const info = getClassInfo(cls);
+                    const acc = state.classAccounts[cls] || { password: '0000', hasChangedDefaultPassword: false };
+                    return `
+                      <tr class="hover:bg-slate-50">
+                        <td class="py-2.5 px-3 font-extrabold text-slate-900">${escapeHtml(cls)}</td>
+                        <td class="py-2.5 px-3 text-slate-600">${escapeHtml(info.group)}</td>
+                        <td class="py-2.5 px-3 font-mono font-bold text-teal-800">${escapeHtml(acc.password)}</td>
+                        <td class="py-2.5 px-3">
+                          ${
+                            acc.hasChangedDefaultPassword
+                              ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">已自行更新密碼</span>`
+                              : `<span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">預設密碼 (0000)</span>`
+                          }
+                        </td>
+                        <td class="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onclick="state.classAccounts['${escapeHtml(cls)}'] = { password: '0000', hasChangedDefaultPassword: false, lastUpdatedAt: null }; saveState(state); showToast('已將「${escapeHtml(cls)}」密碼重設為 0000'); render();"
+                            class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                          >
+                            重設預設
+                          </button>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // (8) 雲端設定（新增照片上傳至指定 Google 雲端硬碟位址）
+    function renderCloudSettingsManager() {
+      const cc = state.cloudConfig;
+      const rootFolderId = cc.driveRootFolderId || 'YOUR_GOOGLE_DRIVE_ROOT_FOLDER_ID';
+      const innerParentName = cc.innerParentFolderName || '內掃照片';
+      const outerParentName = cc.outerParentFolderName || '外掃照片';
+      const sheetName = cc.sheetTabName || '環境衛生評分紀錄';
+      const generatedGasScript = buildGoogleAppsScriptCode({
+        rootFolderId,
+        innerParentName,
+        outerParentName,
+        sheetName
+      });
+
+      return `
+        <div class="space-y-6">
+          <div class="pb-4 border-b border-slate-100">
+            <h3 class="text-xl font-bold text-slate-800">雲端雙向同步與 Google 雲端硬碟照片歸檔設定</h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+              系統修正的每一筆資料每隔 <strong>${cc.syncIntervalSec} 秒</strong> 自動同步至雲端整合優化，並支援指定 Google 雲端硬碟根目錄 ID 與內/外掃母資料夾。
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="rounded-2xl border border-slate-200 p-5 bg-slate-50/60 space-y-4">
+              <div class="flex items-center justify-between">
+                <h4 class="font-extrabold text-slate-800 text-base">🔄 跨裝置資料即時同步（背景自動執行）</h4>
+                <button
+                  type="button"
+                  onclick="state.cloudConfig.autoSyncEnabled = !state.cloudConfig.autoSyncEnabled; saveState(state); render();"
+                  class="px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                    cc.autoSyncEnabled
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-300 text-slate-700'
+                  }"
+                >
+                  ${cc.autoSyncEnabled ? '已啟用自動同步' : '已暫停'}
+                </button>
+              </div>
+
+              <div class="text-xs sm:text-sm text-slate-600 space-y-1.5">
+                <div>同步頻率：<strong>每 ${cc.syncIntervalSec} 秒</strong> 整合優化一次</div>
+                <div>最近同步時間：<strong class="font-mono text-teal-800">${escapeHtml(cc.lastSyncTime)}</strong></div>
+                <div>累計同步次數：<strong>${cc.syncCount} 次</strong></div>
+                <div>平面圖反饋狀態：<strong class="text-sky-900">${escapeHtml(cc.lastDriveArchiveLog || '無')}</strong></div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Google Apps Script 網路應用程式網址</label>
+                <input
+                  type="url"
+                  value="${escapeHtml(cc.gasWebAppUrl)}"
+                  oninput="state.cloudConfig.gasWebAppUrl = this.value; saveState(state);"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <button
+                type="button"
+                onclick="triggerCloudSyncNow(true)"
+                class="w-full py-2.5 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm cursor-pointer"
+              >
+                立即執行雲端同步與整合
+              </button>
+            </div>
+
+            <div class="rounded-2xl border border-sky-200 p-5 bg-sky-50/40 space-y-4">
+              <h4 class="font-extrabold text-sky-950 text-base">☁️ 指定 Google 雲端硬碟位址與母資料夾設定</h4>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">雲端硬碟根目錄資料夾 ID</label>
+                <input
+                  type="text"
+                  value="${escapeHtml(cc.driveRootFolderId || '')}"
+                  oninput="state.cloudConfig.driveRootFolderId = this.value.trim(); saveState(state); render();"
+                  placeholder="例如：1AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-mono"
+                />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-teal-900 mb-1">內掃母資料夾名稱</label>
+                  <input
+                    type="text"
+                    value="${escapeHtml(cc.innerParentFolderName || '內掃照片')}"
+                    oninput="state.cloudConfig.innerParentFolderName = this.value; saveState(state); render();"
+                    placeholder="例如：內掃照片"
+                    class="w-full rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-amber-900 mb-1">外掃母資料夾名稱</label>
+                  <input
+                    type="text"
+                    value="${escapeHtml(cc.outerParentFolderName || '外掃照片')}"
+                    oninput="state.cloudConfig.outerParentFolderName = this.value; saveState(state); render();"
+                    placeholder="例如：外掃照片"
+                    class="w-full rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Google 試算表工作表名稱</label>
+                <input
+                  type="text"
+                  value="${escapeHtml(cc.sheetTabName || '環境衛生評分紀錄')}"
+                  oninput="state.cloudConfig.sheetTabName = this.value; saveState(state); render();"
+                  class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold"
+                />
+              </div>
+
+              <div class="rounded-xl bg-white border border-sky-200 p-3 text-xs text-slate-600 space-y-1">
+                <div class="break-all">根目錄 ID：<code class="font-mono font-bold text-sky-900">${escapeHtml(rootFolderId)}</code></div>
+                <div>內掃歸檔路徑：<code class="font-mono text-teal-800">[根目錄] / ${escapeHtml(innerParentName)} / ${escapeHtml(state.currentDate)} / 年月日-時分-班級-內掃區域-衛糾人員.jpg</code></div>
+                <div>外掃歸檔路徑：<code class="font-mono text-amber-800">[根目錄] / ${escapeHtml(outerParentName)} / ${escapeHtml(state.currentDate)} / 年月日-時分-班級-外掃區域-衛糾人員.jpg</code></div>
+                <div>最新歸檔狀態：<span class="font-semibold text-teal-800">${escapeHtml(cc.lastDriveArchiveLog)}</span></div>
+              </div>
+
+              <button
+                type="button"
+                onclick="testDriveArchiveSimulation()"
+                class="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm cursor-pointer"
+              >
+                測試模擬上傳至指定內/外掃資料夾
+              </button>
+            </div>
+          </div>
+
+          <!-- 產出 Google Apps Script 接收腳本程式碼區塊 -->
+          <div class="rounded-2xl border border-slate-300 bg-slate-900 text-slate-100 p-5 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h4 class="font-extrabold text-white text-base">📜 Google Apps Script (GAS) 接收腳本產出器</h4>
+                <p class="text-xs text-slate-300 mt-0.5">
+                  已自動帶入根目錄資料夾 ID、內掃母資料夾（${escapeHtml(innerParentName)}）與外掃母資料夾（${escapeHtml(outerParentName)}）設定，可一鍵複製貼至 Apps Script 部署為網路應用程式。
+                </p>
+              </div>
+              <button
+                type="button"
+                onclick="copyGasScriptToClipboard()"
+                class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-extrabold text-xs sm:text-sm shrink-0 cursor-pointer"
+              >
+                📋 一鍵複製 GAS 腳本
+              </button>
+            </div>
+            <pre id="gas-script-code-block" class="rounded-xl bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-emerald-300 overflow-x-auto max-h-96 custom-scrollbar leading-relaxed">${escapeHtml(generatedGasScript)}</pre>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildGoogleAppsScriptCode(opts) {
+      const rootId = opts.rootFolderId || 'YOUR_GOOGLE_DRIVE_ROOT_FOLDER_ID';
+      const innerName = opts.innerParentName || '內掃照片';
+      const outerName = opts.outerParentName || '外掃照片';
+      const sheetName = opts.sheetName || '環境衛生評分紀錄';
+
+      return `const CONFIG = {
+  ROOT_FOLDER_ID: "${rootId}",
+  INNER_PARENT_FOLDER: "${innerName}",
+  OUTER_PARENT_FOLDER: "${outerName}",
+  SHEET_TAB_NAME: "${sheetName}"
+};
+
+function doPost(e) {
+  try {
+    const raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
+    const payload = JSON.parse(raw);
+
+    const rootFolder = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID);
+    const isOuter =
+      payload.sweepType === "outer" ||
+      String(payload.areaLabel || "").indexOf("外掃") !== -1;
+
+    const parentFolderName = isOuter
+      ? CONFIG.OUTER_PARENT_FOLDER
+      : CONFIG.INNER_PARENT_FOLDER;
+    const parentFolder = getOrCreateSubFolder_(rootFolder, parentFolderName);
+
+    const dateFolderName = String(payload.date || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd"));
+    const dayFolder = getOrCreateSubFolder_(parentFolder, dateFolderName);
+
+    let photoUrl = "";
+    let fileName = payload.photoFileName || "";
+    if (payload.photoBase64) {
+      const parts = String(payload.photoBase64).split(",");
+      const mime = (parts[0].match(/:(.*?);/) || [])[1] || "image/jpeg";
+      const bytes = Utilities.base64Decode(parts[1] || parts[0]);
+      const ext = mime.indexOf("png") !== -1 ? "png" : "jpg";
+      fileName = payload.photoFileName || ("衛生佐證." + ext);
+      const blob = Utilities.newBlob(bytes, mime, fileName);
+      const file = dayFolder.createFile(blob);
+      photoUrl = file.getUrl();
+    }
+
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(CONFIG.SHEET_TAB_NAME) || ss.insertSheet(CONFIG.SHEET_TAB_NAME);
+    if (sheet.getLastRow() === 0) {
+      sheet.appendRow([
+        "同步時間", "評分日期", "時段", "班級", "判別區域", "平面圖位置",
+        "衛糾人員", "內掃分數", "外掃分數", "綜合均分", "備註", "照片檔名", "雲端照片連結"
+      ]);
+    }
+    sheet.appendRow([
+      new Date(),
+      payload.date || "",
+      payload.slot || "",
+      payload.className || "",
+      payload.areaLabel || "",
+      payload.mapLocation || "",
+      payload.inspectorName || "",
+      payload.innerScore ?? "",
+      payload.outerScore ?? "",
+      payload.avgScore ?? "",
+      payload.note || "",
+      fileName,
+      photoUrl
+    ]);
+
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, photoUrl: photoUrl, fileName: fileName }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: err.message }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function getOrCreateSubFolder_(parent, name) {
+  const iter = parent.getFoldersByName(name);
+  return iter.hasNext() ? iter.next() : parent.createFolder(name);
+}`;
+    }
+
+    function getTakenClassesByOtherInspectors(excludeInspectorId) {
+      const taken = new Set();
+      state.inspectors.forEach((insp) => {
+        if (excludeInspectorId && insp.id === excludeInspectorId) return;
+        (insp.assignedClasses || []).forEach((cls) => taken.add(cls));
+      });
+      return taken;
+    }
+
+    function toggleNewInspectorClass(clsName) {
+      const list = state.officeState.newInspectorClasses || [];
+      const idx = list.indexOf(clsName);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      } else {
+        list.push(clsName);
+      }
+      state.officeState.newInspectorClasses = [...list];
+      render();
+    }
+
+    function addNewInspector(e) {
+      e.preventDefault();
+      const os = state.officeState;
+      const name = (os.newInspectorName || '').trim();
+      const pin = (os.newInspectorPin || '').trim();
+      const hoursVal = Number(os.newInspectorHours);
+      const serviceHours = Number.isNaN(hoursVal) || hoursVal < 0 ? 0 : Number(hoursVal.toFixed(1));
+      const classes = [...(os.newInspectorClasses || [])];
+
+      if (!name) {
+        showToast('請輸入衛糾人員姓名');
+        return;
+      }
+      if (!pin) {
+        showToast('請設定專屬 PIN 碼');
+        return;
+      }
+      if (classes.length === 0) {
+        showToast('請至少勾選 1 個負責班級');
+        return;
+      }
+
+      const taken = getTakenClassesByOtherInspectors(null);
+      const cleanClasses = classes.filter((c) => !taken.has(c));
+
+      const newId = `insp-${Date.now()}`;
+      state.inspectors.push({
+        id: newId,
+        name,
+        role: os.newInspectorRole || '衛糾隊員',
+        pin,
+        assignedClasses: cleanClasses,
+        serviceHours
+      });
+
+      os.expandedInspectorAreas[newId] = false;
+      os.newInspectorName = '';
+      os.newInspectorRole = '衛糾隊員';
+      os.newInspectorPin = '';
+      os.newInspectorHours = 0;
+      os.newInspectorClasses = [];
+      os.newInspectorSearch = '';
+      saveState(state);
+      showToast(`已新增衛糾人員「${name}」，並自動隱藏已指派班級區域`);
+      render();
+    }
+
+    function toggleInspectorAreaCollapse(inspectorId) {
+      const os = state.officeState;
+      os.expandedInspectorAreas = os.expandedInspectorAreas || {};
+      os.expandedInspectorAreas[inspectorId] = !os.expandedInspectorAreas[inspectorId];
+      render();
+    }
+
+    function setInspectorAreaSearch(inspectorId, val) {
+      const os = state.officeState;
+      os.inspectorAreaSearch = os.inspectorAreaSearch || {};
+      os.inspectorAreaSearch[inspectorId] = val;
+      render();
+    }
+
+    function updateInspectorField(inspectorId, field, rawVal) {
+      const insp = state.inspectors.find((i) => i.id === inspectorId);
+      if (!insp) return;
+      if (field === 'name') {
+        const v = String(rawVal || '').trim();
+        if (!v) {
+          showToast('衛糾人員姓名不可為空白');
+          render();
+          return;
+        }
+        insp.name = v;
+      } else if (field === 'role') {
+        insp.role = String(rawVal || '衛糾隊員').trim();
+      } else if (field === 'pin') {
+        const v = String(rawVal || '').trim();
+        if (!v) {
+          showToast('PIN 碼不可為空白');
+          render();
+          return;
+        }
+        insp.pin = v;
+      } else if (field === 'serviceHours') {
+        const num = Number(rawVal);
+        insp.serviceHours = Number.isNaN(num) || num < 0 ? 0 : Number(num.toFixed(1));
+      }
+      saveState(state);
+      showToast(`已更新「${insp.name}」的資料`);
+      render();
+    }
+
+    function removeInspectorAccount(inspectorId) {
+      const target = state.inspectors.find((i) => i.id === inspectorId);
+      if (!target) return;
+      state.inspectors = state.inspectors.filter((i) => i.id !== inspectorId);
+      if (state.inspectorSession.loggedInInspectorId === inspectorId) {
+        state.inspectorSession.loggedInInspectorId = null;
+      }
+      if (state.officeState.expandedInspectorAreas) {
+        delete state.officeState.expandedInspectorAreas[inspectorId];
+      }
+      saveState(state);
+      showToast(`已移除衛糾人員「${target.name}」，其負責班級已重新釋放`);
+      render();
+    }
+
+    function saveInspectorPinEdit(inspectorId) {
+      const insp = state.inspectors.find((i) => i.id === inspectorId);
+      const inputEl = document.getElementById(`pin-edit-${inspectorId}`);
+      if (!insp || !inputEl) return;
+      const nextPin = inputEl.value.trim();
+      if (!nextPin) {
+        showToast('PIN 碼不可為空白');
+        return;
+      }
+      insp.pin = nextPin;
+      state.officeState.editingInspectorId = null;
+      saveState(state);
+      showToast(`已更新「${insp.name}」的 PIN 碼`);
+      render();
+    }
+
+    function toggleExistingInspectorClass(inspectorId, clsName) {
+      const insp = state.inspectors.find((i) => i.id === inspectorId);
+      if (!insp) return;
+      const takenByOthers = getTakenClassesByOtherInspectors(inspectorId);
+      if (takenByOthers.has(clsName)) {
+        showToast(`「${clsName}」已由其他衛糾人員負責`);
+        return;
+      }
+      const idx = insp.assignedClasses.indexOf(clsName);
+      if (idx >= 0) {
+        insp.assignedClasses.splice(idx, 1);
+      } else {
+        insp.assignedClasses.push(clsName);
+      }
+      saveState(state);
+      render();
+    }
+
+    function copyGasScriptToClipboard() {
+      const codeEl = document.getElementById('gas-script-code-block');
+      if (!codeEl) return;
+      const text = codeEl.textContent || '';
+      const tempTextarea = document.createElement('textarea');
+      tempTextarea.value = text;
+      tempTextarea.setAttribute('readonly', '');
+      tempTextarea.style.position = 'fixed';
+      tempTextarea.style.left = '-9999px';
+      document.body.appendChild(tempTextarea);
+      tempTextarea.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製 Google Apps Script 接收腳本至剪貼簿');
+      } catch (err) {
+        console.error('複製失敗：', err);
+        showToast('複製失敗，請手動選取腳本內容複製');
+      } finally {
+        document.body.removeChild(tempTextarea);
+      }
+    }
+
+    function getFilteredClassesByGrade(grade) {
+      if (!grade || grade === '全部') return [...ALL_39_CLASSES];
+      return ALL_39_CLASSES.filter((cls) => getClassInfo(cls).group === grade);
+    }
+
+    function computeGroupWeeklyRankings(weekNumber) {
+      const weekDays = getWeekDays(weekNumber, state.semesterStartDate);
+      const groups = ['一年級', '二年級', '三年級', '綜能科'];
+      const result = {};
+
+      groups.forEach((groupName) => {
+        const groupClasses = ALL_39_CLASSES.filter((cls) => getClassInfo(cls).group === groupName);
+        const scoredEntries = groupClasses.map((cls) => {
+          const recs = state.records.filter((r) => weekDays.includes(r.date) && r.className === cls);
+          const weekAvg =
+            recs.length > 0
+              ? Number((recs.reduce((acc, r) => acc + Number(r.avgScore || 0), 0) / recs.length).toFixed(2))
+              : null;
+          return {
+            className: cls,
+            weekAvg,
+            recordCount: recs.length
+          };
+        });
+
+        scoredEntries.sort((a, b) => {
+          if (a.weekAvg === null && b.weekAvg === null) return a.className.localeCompare(b.className, 'zh-Hant');
+          if (a.weekAvg === null) return 1;
+          if (b.weekAvg === null) return -1;
+          if (b.weekAvg !== a.weekAvg) return b.weekAvg - a.weekAvg;
+          return a.className.localeCompare(b.className, 'zh-Hant');
+        });
+
+        let currentRank = 0;
+        let prevScore = null;
+        const ranked = scoredEntries.map((entry, idx) => {
+          if (entry.weekAvg === null) {
+            return { ...entry, rankLabel: '未評分' };
+          }
+          if (entry.weekAvg !== prevScore) {
+            currentRank = idx + 1;
+            prevScore = entry.weekAvg;
+          }
+          let rankLabel = `第 ${currentRank} 名`;
+          if (currentRank === 1) rankLabel = '冠軍';
+          else if (currentRank === 2) rankLabel = '亞軍';
+          else if (currentRank === 3) rankLabel = '季軍';
+          return { ...entry, rankLabel };
+        });
+
+        result[groupName] = ranked;
+      });
+
+      return result;
+    }
+
+    function handleInspectorLogin(e) {
+      e.preventDefault();
+      const form = e.target;
+      const inspId = form.inspectorSelect ? form.inspectorSelect.value : '';
+      const pinVal = form.pinInput ? form.pinInput.value.trim() : '';
+      const insp = state.inspectors.find((i) => i.id === inspId);
+
+      if (!insp || insp.pin !== pinVal) {
+        state.inspectorSession.loginError = 'PIN 碼錯誤，請重新確認後再試。';
+        render();
+        return;
+      }
+
+      state.inspectorSession.loggedInInspectorId = insp.id;
+      state.inspectorSession.loginError = '';
+      const rem = getRemainingClassesForInspector(insp, state.currentDate, state.currentSlot);
+      resetDraftForClass(rem[0] || null);
+      saveState(state);
+      render();
+    }
+
+    function handleInspectorLogout() {
+      state.inspectorSession.loggedInInspectorId = null;
+      state.inspectorSession.loginError = '';
+      activeClassDraft.className = null;
+      saveState(state);
+      render();
+    }
+
+    function adjustItemScore(area, itemName, deltaMultiplier) {
+      const step = Number(state.scoringConfig.stepPoints) || 1;
+      const delta = step * deltaMultiplier;
+      if (area === 'inner') {
+        activeClassDraft.innerAdj[itemName] = (Number(activeClassDraft.innerAdj[itemName]) || 0) + delta;
+      } else {
+        activeClassDraft.outerAdj[itemName] = (Number(activeClassDraft.outerAdj[itemName]) || 0) + delta;
+      }
+      render();
+    }
+
+    function handlePhotoFileChange(e, inspectorName, className) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        activeClassDraft.photoDataUrl = String(reader.result || '');
+        render();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function useSimulatedCameraPhoto(inspectorName, className) {
+      activeClassDraft.photoDataUrl = createMockPhotoDataUrl(
+        className,
+        activeClassDraft.detectedAreaLabel || '內掃區域',
+        state.currentDate,
+        inspectorName
+      );
+      showToast(`已產生「${className}」現場佐證照片預覽`);
+      render();
+    }
+
+    function submitCurrentClassScore(inspectorId) {
+      const insp = state.inspectors.find((i) => i.id === inspectorId);
+      if (!insp) return;
+      if (isInspectorSlotCompleted(insp, state.currentDate, state.currentSlot)) return;
+
+      const remaining = getRemainingClassesForInspector(insp, state.currentDate, state.currentSlot);
+      const targetClass = remaining[0];
+      if (!targetClass) return;
+
+      const { base, innerScore, outerScore, avgScore } = computeDraftScores();
+      const slotObj = TIME_SLOTS.find((s) => s.id === state.currentSlot) || TIME_SLOTS[0];
+      const detectedSweepType = activeClassDraft.detectedSweepType || 'inner';
+      const detectedAreaLabel = activeClassDraft.detectedAreaLabel || (detectedSweepType === 'outer' ? '外掃區域' : '內掃區域');
+      const photoFileName = buildPhotoFileName(state.currentDate, state.currentSlot, targetClass, detectedAreaLabel, insp.name);
+      const photoPreview =
+        activeClassDraft.photoDataUrl ||
+        createMockPhotoDataUrl(targetClass, detectedAreaLabel, state.currentDate, insp.name);
+
+      const driveTarget =
+        state.cloudConfig.driveRootFolderId
+          ? `${state.cloudConfig.driveRootFolderId} / ${
+              detectedSweepType === 'outer'
+                ? state.cloudConfig.outerParentFolderName || '外掃照片'
+                : state.cloudConfig.innerParentFolderName || '內掃照片'
+            }`
+          : state.cloudConfig.driveFolderUrl || state.cloudConfig.driveFolderName;
+
+      const newRecord = {
+        id: `rec-${Date.now()}-${targetClass}`,
+        date: state.currentDate,
+        slot: state.currentSlot,
+        className: targetClass,
+        inspectorId: insp.id,
+        inspectorName: insp.name,
+        baseScore: base,
+        innerScore,
+        outerScore,
+        avgScore,
+        detectedSweepType,
+        detectedAreaLabel,
+        mapLocation: activeClassDraft.mapLocationText || `${targetClass} 責任區`,
+        innerAdjustments: { ...activeClassDraft.innerAdj },
+        outerAdjustments: { ...activeClassDraft.outerAdj },
+        note: (activeClassDraft.note || '').trim() || '環境整潔，依標準完成檢查',
+        photo: {
+          fileName: photoFileName,
+          areaLabel: detectedAreaLabel,
+          driveAddress: driveTarget,
+          uploadedAt: new Date().toLocaleTimeString('zh-TW', { hour12: false }),
+          archivedToDrive: true,
+          previewDataUrl: photoPreview
+        },
+        updatedAt: new Date().toLocaleTimeString('zh-TW', { hour12: false })
+      };
+
+      state.records.unshift(newRecord);
+      state.cloudConfig.lastDriveArchiveLog = `${photoFileName} → ${driveTarget}`;
+
+      const nextRemaining = getRemainingClassesForInspector(insp, state.currentDate, state.currentSlot);
+      if (nextRemaining.length === 0) {
+        const addedHours = 0.5;
+        insp.serviceHours = Number(((Number(insp.serviceHours) || 0) + addedHours).toFixed(1));
+        saveState(state);
+        resetDraftForClass(null);
+        render();
+        openTaskCompleteModal(insp, addedHours, insp.serviceHours, state.currentDate, slotObj.label);
+      } else {
+        resetDraftForClass(nextRemaining[0]);
+        saveState(state);
+        showToast(`已完成「${targetClass}」評分，自動跳至下一班「${nextRemaining[0]}」`);
+        render();
+      }
+    }
+
+    function handleClassQueryGradeChange(gradeVal) {
+      state.classQuerySession.selectedGrade = gradeVal;
+      const list = getFilteredClassesByGrade(gradeVal);
+      if (!list.includes(state.classQuerySession.selectedClass)) {
+        state.classQuerySession.selectedClass = list[0] || ALL_39_CLASSES[0];
+      }
+      state.classQuerySession.loginError = '';
+      render();
+    }
+
+    function handleClassQueryLogin(e) {
+      e.preventDefault();
+      const form = e.target;
+      const clsName = form.classSelect ? form.classSelect.value : state.classQuerySession.selectedClass;
+      const pw = form.classPassword ? form.classPassword.value : '';
+      const acc = state.classAccounts[clsName] || { password: '0000', hasChangedDefaultPassword: false };
+
+      if (pw !== acc.password) {
+        state.classQuerySession.loginError = '密碼錯誤，請重新輸入。';
+        render();
+        return;
+      }
+
+      state.classQuerySession.selectedClass = clsName;
+      state.classQuerySession.authenticatedClass = clsName;
+      state.classQuerySession.loginError = '';
+      state.classQuerySession.mustChangePassword = pw === '0000' && !acc.hasChangedDefaultPassword;
+      saveState(state);
+      render();
+    }
+
+    function handleUpdateClassPassword(e) {
+      e.preventDefault();
+      const form = e.target;
+      const nextPw = form.newPassword ? form.newPassword.value.trim() : '';
+      const clsName = state.classQuerySession.authenticatedClass;
+      if (!clsName) return;
+
+      if (nextPw.length < 4 || nextPw === '0000') {
+        state.classQuerySession.loginError = '請輸入至少 4 碼且不同於初始密碼的新密碼。';
+        render();
+        return;
+      }
+
+      state.classAccounts[clsName] = {
+        password: nextPw,
+        hasChangedDefaultPassword: true,
+        lastUpdatedAt: new Date().toLocaleString('zh-TW')
+      };
+      state.classQuerySession.mustChangePassword = false;
+      state.classQuerySession.loginError = '';
+      saveState(state);
+      showToast(`已更新「${clsName}」查詢密碼並同步至衛生組帳號設定`);
+      render();
+    }
+
+    function exportMergedDailyCsv(targetDate, gradeFilter) {
+      const classes = getFilteredClassesByGrade(gradeFilter);
+      const headers = ['序號', '班級', '組別', '早上均分', '中午均分', '下午均分', '內掃均分', '外掃均分', '當日綜合均分', '備註'];
+      const rows = classes.map((cls, idx) => {
+        const info = getClassInfo(cls);
+        const dayRecs = state.records.filter((r) => r.date === targetDate && r.className === cls);
+        const slotAvg = (sId) => {
+          const f = dayRecs.find((r) => r.slot === sId);
+          return f ? f.avgScore : '';
+        };
+        const innerAvg =
+          dayRecs.length > 0
+            ? (dayRecs.reduce((s, r) => s + Number(r.innerScore || 0), 0) / dayRecs.length).toFixed(1)
+            : '';
+        const outerAvg =
+          dayRecs.length > 0
+            ? (dayRecs.reduce((s, r) => s + Number(r.outerScore || 0), 0) / dayRecs.length).toFixed(1)
+            : '';
+        const totalAvg =
+          dayRecs.length > 0
+            ? (dayRecs.reduce((s, r) => s + Number(r.avgScore || 0), 0) / dayRecs.length).toFixed(1)
+            : '';
+        const noteText = dayRecs.map((r) => r.note || '').filter(Boolean).join('；');
+        return [idx + 1, cls, info.group, slotAvg('morning'), slotAvg('noon'), slotAvg('afternoon'), innerAvg, outerAvg, totalAvg, noteText];
+      });
+
+      const csvContent = '\uFEFF' + [headers, ...rows].map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `當日合併報表_${targetDate}_${gradeFilter}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`已匯出 ${targetDate}（${gradeFilter}）CSV 報表`);
+    }
+
+    function renderHistoryRecordsEditor() {
+      const os = state.officeState;
+      const dateFilter = os.historyDate || '';
+      const classFilter = os.historyClassFilter || '全部';
+
+      const filtered = state.records.filter((r) => {
+        if (dateFilter && r.date !== dateFilter) return false;
+        if (classFilter !== '全部' && r.className !== classFilter) return false;
+        return true;
+      });
+
+      return `
+        <div class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div>
+              <h3 class="text-xl font-extrabold text-slate-800">歷史評分紀錄編修</h3>
+              <p class="text-xs text-slate-500 mt-0.5">查詢或篩選日期與班級，直接修改內/外掃分數、備註、檢視佐證照片或刪除紀錄</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                value="${escapeHtml(dateFilter)}"
+                onchange="state.officeState.historyDate = this.value; render();"
+                class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800"
+              />
+              <button
+                type="button"
+                onclick="state.officeState.historyDate = ''; render();"
+                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                全部日期
+              </button>
+              <select
+                onchange="state.officeState.historyClassFilter = this.value; render();"
+                class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 cursor-pointer"
+              >
+                <option value="全部" ${classFilter === '全部' ? 'selected' : ''}>全部班級（39班）</option>
+                ${ALL_39_CLASSES.map(
+                  (cls) => `<option value="${escapeHtml(cls)}" ${classFilter === cls ? 'selected' : ''}>${escapeHtml(cls)}</option>`
+                ).join('')}
+              </select>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200">
+                  <th class="py-3 px-3">日期 / 時段</th>
+                  <th class="py-3 px-3">班級</th>
+                  <th class="py-3 px-3">判別區域 / 平面圖反饋</th>
+                  <th class="py-3 px-3">衛糾</th>
+                  <th class="py-3 px-3">內掃</th>
+                  <th class="py-3 px-3">外掃</th>
+                  <th class="py-3 px-3">均分</th>
+                  <th class="py-3 px-3">備註</th>
+                  <th class="py-3 px-3">佐證照片</th>
+                  <th class="py-3 px-3 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${
+                  filtered.length === 0
+                    ? `<tr><td colspan="10" class="py-8 text-center text-slate-400">查無符合篩選條件的評分紀錄</td></tr>`
+                    : filtered
+                        .map((rec) => {
+                          const isEditing = os.editingRecordId === rec.id;
+                          const sShort = TIME_SLOTS.find((t) => t.id === rec.slot)?.short || rec.slot;
+                          return `
+                            <tr class="hover:bg-slate-50">
+                              <td class="py-2.5 px-3 whitespace-nowrap">
+                                <div class="font-semibold text-slate-800">${escapeHtml(rec.date)}</div>
+                                <div class="text-xs text-slate-500">${escapeHtml(sShort)}</div>
+                              </td>
+                              <td class="py-2.5 px-3 font-extrabold text-slate-900 whitespace-nowrap">${escapeHtml(rec.className)}</td>
+                              <td class="py-2.5 px-3">
+                                <span class="px-2 py-0.5 rounded-md text-xs font-bold ${
+                                  rec.detectedAreaLabel === '外掃區域'
+                                    ? 'bg-amber-100 text-amber-900'
+                                    : 'bg-teal-100 text-teal-900'
+                                }">${escapeHtml(rec.detectedAreaLabel || '內掃區域')}</span>
+                                <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(rec.mapLocation || '')}</div>
+                              </td>
+                              <td class="py-2.5 px-3 text-slate-700 whitespace-nowrap">${escapeHtml(rec.inspectorName)}</td>
+                              <td class="py-2.5 px-3">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-inner-${escapeHtml(rec.id)}" type="number" value="${rec.innerScore}" class="w-16 rounded-lg border border-teal-400 px-2 py-1 font-bold" />`
+                                    : `<span class="font-bold text-teal-700">${rec.innerScore}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-outer-${escapeHtml(rec.id)}" type="number" value="${rec.outerScore}" class="w-16 rounded-lg border border-sky-400 px-2 py-1 font-bold" />`
+                                    : `<span class="font-bold text-sky-700">${rec.outerScore}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3 font-extrabold text-slate-800">${rec.avgScore}</td>
+                              <td class="py-2.5 px-3 max-w-xs">
+                                ${
+                                  isEditing
+                                    ? `<input id="edit-note-${escapeHtml(rec.id)}" type="text" value="${escapeHtml(rec.note)}" class="w-full rounded-lg border border-slate-300 px-2 py-1 text-xs" />`
+                                    : `<span class="text-slate-600">${escapeHtml(rec.note)}</span>`
+                                }
+                              </td>
+                              <td class="py-2.5 px-3 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onclick='openPhotoModal(${JSON.stringify(rec.photo || { fileName: rec.className + ".jpg", previewDataUrl: createMockPhotoDataUrl(rec.className, "內掃區域", rec.date, rec.inspectorName) })}, "${escapeHtml(rec.date)} ${escapeHtml(rec.className)}")'
+                                  class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold cursor-pointer"
+                                >
+                                  檢視照片
+                                </button>
+                              </td>
+                              <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+                                ${
+                                  isEditing
+                                    ? `<button
+                                        type="button"
+                                        onclick="saveEditedRecord('${escapeHtml(rec.id)}')"
+                                        class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                      >
+                                        儲存
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onclick="state.officeState.editingRecordId = null; render();"
+                                        class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                                      >
+                                        取消
+                                      </button>`
+                                    : `<button
+                                        type="button"
+                                        onclick="state.officeState.editingRecordId = '${escapeHtml(rec.id)}'; render();"
+                                        class="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                                      >
+                                        修改
+                                      </button>`
+                                }
+                                <button
+                                  type="button"
+                                  onclick="deleteHistoryRecord('${escapeHtml(rec.id)}')"
+                                  class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold cursor-pointer"
+                                >
+                                  刪除
+                                </button>
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join('')
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function saveEditedRecord(recordId) {
+      const rec = state.records.find((r) => r.id === recordId);
+      if (!rec) return;
+      const innerEl = document.getElementById(`edit-inner-${recordId}`);
+      const outerEl = document.getElementById(`edit-outer-${recordId}`);
+      const noteEl = document.getElementById(`edit-note-${recordId}`);
+
+      const nextInner = innerEl ? Number(innerEl.value) : rec.innerScore;
+      const nextOuter = outerEl ? Number(outerEl.value) : rec.outerScore;
+      if (Number.isNaN(nextInner) || Number.isNaN(nextOuter)) {
+        showToast('請輸入有效的分數數字');
+        return;
+      }
+
+      rec.innerScore = nextInner;
+      rec.outerScore = nextOuter;
+      rec.avgScore = Number(((nextInner + nextOuter) / 2).toFixed(1));
+      if (noteEl) rec.note = noteEl.value;
+      rec.updatedAt = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+
+      state.officeState.editingRecordId = null;
+      saveState(state);
+      showToast(`已更新「${rec.className}」評分紀錄`);
+      render();
+    }
+
+    function deleteHistoryRecord(recordId) {
+      state.records = state.records.filter((r) => r.id !== recordId);
+      if (state.officeState.editingRecordId === recordId) {
+        state.officeState.editingRecordId = null;
+      }
+      saveState(state);
+      showToast('已刪除該筆歷史評分紀錄');
+      render();
+    }
+
+    function updateBaseScoreConfig(val) {
+      const nextBase = Number(val);
+      if (Number.isNaN(nextBase) || nextBase < 0 || nextBase > 200) {
+        showToast('請輸入 0 至 200 之間的基準分');
+        return;
+      }
+      const prevBase = Number(state.scoringConfig.baseScore) || 80;
+      const diff = nextBase - prevBase;
+      state.scoringConfig.baseScore = nextBase;
+
+      state.records.forEach((r) => {
+        r.baseScore = nextBase;
+        r.innerScore = Number(r.innerScore) + diff;
+        r.outerScore = Number(r.outerScore) + diff;
+        r.avgScore = Number(((r.innerScore + r.outerScore) / 2).toFixed(1));
+      });
+
+      saveState(state);
+      showToast(`已將評分基準分調整為 ${nextBase} 分`);
+      render();
+    }
+
+    function addStandardItem(area) {
+      const os = state.officeState;
+      if (area === 'inner') {
+        const text = (os.newInnerItem || '').trim();
+        if (!text) return;
+        state.scoringConfig.innerItems.push(text);
+        os.newInnerItem = '';
+      } else {
+        const text = (os.newOuterItem || '').trim();
+        if (!text) return;
+        state.scoringConfig.outerItems.push(text);
+        os.newOuterItem = '';
+      }
+      saveState(state);
+      showToast('已新增檢查項目');
+      render();
+    }
+
+    function removeStandardItem(area, index) {
+      if (area === 'inner') {
+        if (state.scoringConfig.innerItems.length <= 1) {
+          showToast('至少需保留 1 項內掃檢查項目');
+          return;
+        }
+        state.scoringConfig.innerItems.splice(index, 1);
+      } else {
+        if (state.scoringConfig.outerItems.length <= 1) {
+          showToast('至少需保留 1 項外掃檢查項目');
+          return;
+        }
+        state.scoringConfig.outerItems.splice(index, 1);
+      }
+      saveState(state);
+      showToast('已移除檢查項目');
+      render();
+    }
+
+    function triggerCloudSyncNow(showFeedback = false) {
+      try {
+        const nowTime = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+        state.cloudConfig.lastSyncTime = nowTime;
+        state.cloudConfig.syncCount = (Number(state.cloudConfig.syncCount) || 0) + 1;
+        state.cloudConfig.pendingSync = false;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
+        if (showFeedback) {
+          showToast(`已完成雲端資料同步與整合（${nowTime}）`);
+        }
+      } catch (err) {
+        console.error('雲端同步執行失敗：', err);
+      }
+    }
+
+    function testDriveArchiveSimulation() {
+      const cc = state.cloudConfig;
+      const sampleFileName = buildPhotoFileName(
+        state.currentDate,
+        state.currentSlot,
+        '一電甲',
+        '內掃區域',
+        state.inspectors[0]?.name || '衛糾'
+      );
+      const targetPath = `${cc.driveRootFolderId || 'ROOT_ID'} / ${cc.innerParentFolderName || '內掃照片'} / ${state.currentDate} / ${sampleFileName}`;
+      cc.lastDriveArchiveLog = targetPath;
+      saveState(state);
+      showToast(`已模擬上傳歸檔至：${targetPath}`);
+      render();
+    }
+
+    setInterval(() => {
+      if (state && state.cloudConfig && state.cloudConfig.autoSyncEnabled) {
+        triggerCloudSyncNow(false);
+      }
+    }, 5000);
+
+    window.addEventListener('DOMContentLoaded', () => {
+      render();
+    });
+  </script>
+</body>
+</html>
